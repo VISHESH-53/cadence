@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
+import { VoiceInputButton } from "@/components/ui/voice-input";
 import { AIStatusBanner } from "@/features/ai/ai-status-banner";
 import { aiApi } from "@/services/ai-api";
 import type { BootstrapApplyResponse, BootstrapBlueprint } from "@/types/ai-lifeos";
@@ -42,6 +43,7 @@ const EXAMPLES = [
 export default function AISetupPage() {
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState("");
+  const [refineText, setRefineText] = useState("");
   const [blueprint, setBlueprint] = useState<BootstrapBlueprint | null>(null);
   const [aiMode, setAiMode] = useState<"hybrid_llm" | "deterministic" | null>(null);
   const [applied, setApplied] = useState<BootstrapApplyResponse | null>(null);
@@ -57,6 +59,20 @@ export default function AISetupPage() {
       toast.success("Workspace blueprint ready — review & click Create Everything.");
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not analyze prompt."),
+  });
+
+  const refineMut = useMutation({
+    mutationFn: () => {
+      if (!blueprint) throw new Error("No blueprint yet.");
+      return aiApi.bootstrapRefine(blueprint, refineText.trim());
+    },
+    onSuccess: (res) => {
+      setBlueprint(res.blueprint);
+      setAiMode(res.ai_mode);
+      setRefineText("");
+      toast.success("Blueprint updated.");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not refine blueprint."),
   });
 
   const applyMut = useMutation({
@@ -129,13 +145,16 @@ export default function AISetupPage() {
           <span className="text-[11px] text-[var(--text-muted)]">
             Nothing is written to your database until you review the preview and click <strong>Create Everything</strong>. Duplicates are skipped automatically.
           </span>
-          <Button
-            onClick={() => previewMut.mutate()}
-            disabled={prompt.trim().length < 5 || previewMut.isPending}
-          >
-            {previewMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-            <span>Generate Preview</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <VoiceInputButton onTranscript={(t) => setPrompt((p) => (p ? `${p} ${t}` : t))} />
+            <Button
+              onClick={() => previewMut.mutate()}
+              disabled={prompt.trim().length < 5 || previewMut.isPending}
+            >
+              {previewMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+              <span>Generate Preview</span>
+            </Button>
+          </div>
         </div>
       </Panel>
 
@@ -180,6 +199,11 @@ export default function AISetupPage() {
                   Routine rules: {Object.entries(blueprint.profile_updates).map(([k, v]) => `${k}=${String(v)}`).join(" · ")}
                 </p>
               ) : null}
+              {(blueprint.travel_plans || []).length > 0 ? (
+                <p className="text-[11px] text-cyan-600 font-medium">
+                  Travel detected: {(blueprint.travel_plans || []).map((tp) => `${tp.destination} (${tp.transport_mode})`).join(", ")}
+                </p>
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -199,6 +223,26 @@ export default function AISetupPage() {
               </Button>
             </div>
           </Panel>
+
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (refineText.trim()) refineMut.mutate();
+            }}
+          >
+            <Input
+              value={refineText}
+              onChange={(e) => setRefineText(e.target.value)}
+              placeholder='Tweak preview: e.g. "Drop reading, change DSA target to 100, add Sunday mock test"...'
+              className="h-8 text-xs flex-1 min-w-[240px]"
+            />
+            <VoiceInputButton onTranscript={(t) => setRefineText((p) => (p ? `${p} ${t}` : t))} />
+            <Button type="submit" variant="outline" size="sm" disabled={!refineText.trim() || refineMut.isPending}>
+              {refineMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <span>Refine</span>
+            </Button>
+          </form>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Trackers */}

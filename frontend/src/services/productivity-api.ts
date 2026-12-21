@@ -235,7 +235,7 @@ export const habitsApi = {
       target_value?: number;
     }
   ) => apiRequest<Habit>(`/habits/${id}`, { method: "PATCH", body }),
-  log: (id: string, body: { log_date?: string; value?: number; completed?: boolean; note?: string }) =>
+  log: (id: string, body: { log_date?: string; value?: number; completed?: boolean; is_freeze?: boolean; note?: string }) =>
     apiRequest<Habit>(`/habits/${id}/log`, { method: "POST", body }),
   delete: (id: string) => apiRequest<MessageResponse>(`/habits/${id}`, { method: "DELETE" }),
 };

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, SelectField } from "@/components/ui/input";
+import { VoiceInputButton } from "@/components/ui/voice-input";
 import { parseNaturalTaskInput } from "@/lib/natural-date";
 import { projectsApi, tasksApi } from "@/services/productivity-api";
 import type { TrackerPriority } from "@/types/api";
@@ -79,13 +80,17 @@ export function QuickAddTaskDialog({
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="qa-title">Task</Label>
-            <Input
-              id="qa-title"
-              autoFocus
-              value={rawTitle}
-              onChange={(e) => setRawTitle(e.target.value)}
-              placeholder="Ship release notes tomorrow at 4pm"
-            />
+            <div className="flex gap-2">
+              <Input
+                id="qa-title"
+                autoFocus
+                value={rawTitle}
+                onChange={(e) => setRawTitle(e.target.value)}
+                placeholder="Ship release notes tomorrow at 4pm"
+                className="flex-1"
+              />
+              <VoiceInputButton onTranscript={(t) => setRawTitle((prev) => (prev ? `${prev} ${t}` : t))} />
+            </div>
             {parsed.displayLabel ? (
               <div className="flex items-center gap-1.5 rounded-md border border-blue-200 dark:border-blue-900/60 bg-[var(--accent-soft)] px-2.5 py-1.5 text-xs text-[var(--accent-text)]">
                 <CalendarClock className="h-3.5 w-3.5 shrink-0" />

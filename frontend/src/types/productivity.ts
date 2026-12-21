@@ -141,6 +141,7 @@ export interface HabitWeekDay {
   label: string;
   scheduled: boolean;
   completed: boolean;
+  is_freeze?: boolean;
   value: number;
 }
 
@@ -164,6 +165,7 @@ export interface Habit {
   completion_pct_30d: number;
   scheduled_today: boolean;
   completed_today: boolean;
+  frozen_today?: boolean;
   today_value: number;
   week_days: HabitWeekDay[];
   created_at: string;

@@ -115,6 +115,22 @@ class Settings(BaseSettings):
     google_maps_api_key: str | None = None
     google_maps_base_url: str = "https://routes.googleapis.com"
 
+    # Free Scheduled Automation Secret (for GitHub Actions / external cron -> /internal/cron/tick)
+    cron_secret: str | None = None
+
+    # Optional Permanent Avatar Storage (Cloudflare R2 / S3-compatible SigV4)
+    storage_bucket: str | None = None
+    storage_endpoint_url: str | None = None
+    storage_region: str = "auto"
+    storage_access_key_id: str | None = None
+    storage_secret_access_key: str | None = None
+    storage_public_base_url: str | None = None
+
+    # Optional Web Push (VAPID)
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str = "mailto:noreply@cadence.app"
+
     @field_validator("database_url")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
@@ -183,6 +199,28 @@ class Settings(BaseSettings):
     @property
     def routing_configured(self) -> bool:
         return bool(self.google_maps_api_key and self.google_maps_api_key.strip())
+
+    @property
+    def r2_storage_configured(self) -> bool:
+        return bool(
+            self.storage_bucket
+            and self.storage_access_key_id
+            and self.storage_secret_access_key
+            and self.storage_public_base_url
+        )
+
+    @property
+    def google_calendar_configured(self) -> bool:
+        return bool(
+            self.google_client_id
+            and self.google_client_id.strip()
+            and self.google_client_secret
+            and self.google_client_secret.strip()
+        )
+
+    @property
+    def push_configured(self) -> bool:
+        return bool(self.vapid_public_key and self.vapid_private_key)
 
 
 @lru_cache

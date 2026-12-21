@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -14,16 +15,18 @@ from app.core.config import Settings, get_settings
 from app.core.encryption import sanitize_for_prompt, wrap_untrusted_data
 from app.core.timezone_utils import safe_zone, user_today
 from app.models.enums import ALLOWED_COLOR_TOKENS
-from app.models.goal import Goal, GoalMilestone
+from app.models.goal import Goal, GoalHabitLink, GoalMilestone, GoalTaskLink
 from app.models.habit import Habit
 from app.models.project import Project, ProjectMilestone
 from app.models.task import Task
 from app.models.tracker import Tracker, TrackerCategory
 from app.models.user import User
+from app.schemas.ai_lifeos import TravelPlanCreateRequest
 from app.services.ai_lifeos_service import AILifeOSService
 from app.services.ai_planning_engine import AIPlanningEngine
 from app.services.ai_provider_service import AIProviderService
 from app.services.engagement_service import EngagementService
+from app.services.travel_routing_service import TravelRoutingService
 
 _VALID_PRIORITIES = {"low", "medium", "high", "urgent"}
 _VALID_UNITS = {"percent", "count", "hours", "boolean", "custom"}
@@ -296,15 +299,29 @@ def _clean_blueprint(raw: dict[str, Any], today_local: date) -> dict[str, Any]:
         key = str(m.get("memory_key") or "note").strip()[:100]
         memories.append({"category": cat, "memory_key": key, "memory_value": val})
 
+    # Optional travel plans detected in 1-prompt setup
+    travel_plans: list[dict[str, Any]] = []
+    for tr_p in (raw.get("travel_plans") or [])[:5]:
+        if isinstance(tr_p, dict) and tr_p.get("destination"):
+            travel_plans.append(
+                {
+                    "title": str(tr_p.get("title") or f"Trip to {tr_p['destination']}")[:150],
+                    "destination": str(tr_p["destination"])[:150],
+                    "departure_time": str(tr_p.get("departure_time") or f"{(today_local + timedelta(days=1)).isoformat()}T09:00:00Z"),
+                    "transport_mode": str(tr_p.get("transport_mode") or "other"),
+                }
+            )
+
     return {
         "summary": str(raw.get("summary") or "Generated workspace setup from your prompt.").strip()[:400],
         "profile_updates": safe_profile,
-        "categories": categories,
+        "categories": categories or [],
         "trackers": trackers,
         "goals": goals,
         "habits": habits,
         "projects": projects,
         "tasks": tasks,
+        "travel_plans": travel_plans,
         "memories": memories,
         "generate_daily_plan": True,
     }
@@ -450,6 +467,20 @@ class AIBootstrapService:
             trackers.append({"title": f"Progress: {short[:60]}", "category_name": "General", "priority": "medium", "metric_unit": "percent", "target_value": 100})
             tasks.append({"title": f"First action step for: {short[:60]}", "priority": "high", "status": "todo", "due_date": today_local.isoformat(), "estimated_minutes": 45})
 
+        travel_plans: list[dict[str, Any]] = []
+        if any(kw in lower for kw in ("travelling", "traveling", "trip to", "train to", "flight to")):
+            tp = TravelRoutingService(self.settings).parse_travel_text(prompt, today_local)
+            if tp.get("destination"):
+                t_date = tp["travel_date"] or (today_local + timedelta(days=1))
+                travel_plans.append(
+                    {
+                        "title": f"Trip to {tp['destination']}",
+                        "destination": tp["destination"],
+                        "departure_time": f"{t_date.isoformat()}T09:00:00Z",
+                        "transport_mode": tp["transport_mode"],
+                    }
+                )
+
         return {
             "summary": f"Parsed {len(trackers)} tracker(s), {len(goals)} goal(s), {len(habits)} habit(s), {len(projects)} project(s), and {len(tasks)} task(s) from your prompt.",
             "profile_updates": profile_updates,
@@ -459,7 +490,76 @@ class AIBootstrapService:
             "habits": habits,
             "projects": projects,
             "tasks": tasks,
+            "travel_plans": travel_plans,
             "memories": memories,
+        }
+
+    def refine(self, user: User, blueprint: dict[str, Any], instruction: str) -> dict[str, Any]:
+        """Apply a plain-text tweak to an existing blueprint preview before saving to DB."""
+        self.lifeos.ensure_ai_enabled(user.id)
+        tz_name = user.profile.timezone if user.profile else "UTC"
+        today_local = user_today(tz_name)
+        ai_mode = "deterministic"
+        updated_raw: dict[str, Any] | None = None
+
+        if self.ai.is_configured:
+            self.ai.check_rate_limit(user.id)
+            sys_prompt = (
+                "Modify the provided Cadence workspace blueprint JSON strictly according to the user's "
+                "instruction inside <untrusted_refine>. Preserve untouched items and keep the exact same JSON schema. "
+                "Return ONLY the updated JSON object."
+            )
+            payload_txt = wrap_untrusted_data(
+                "refine",
+                json.dumps({"current_blueprint": blueprint, "instruction": sanitize_for_prompt(instruction, 800)}),
+            )
+            resp = self.ai.complete(
+                user_id=user.id,
+                feature="bootstrap_refine",
+                system_prompt=sys_prompt,
+                messages=[{"role": "user", "content": payload_txt}],
+                json_mode=True,
+                temperature=0.2,
+                max_tokens=2200,
+            )
+            if resp.ok:
+                parsed = self.ai.parse_json_object(resp.text)
+                if parsed and isinstance(parsed, dict):
+                    updated_raw = parsed
+                    ai_mode = "hybrid_llm"
+
+        if updated_raw is None:
+            import copy
+
+            bp_copy = copy.deepcopy(blueprint)
+            lower = instruction.lower()
+            # Deterministic remove/drop/delete & target override support
+            rm_match = re.search(r"(?:drop|remove|delete|skip)\s+([a-z0-9\s]{2,40}?)(?:,|\band\b|$)", lower)
+            if rm_match:
+                needle = rm_match.group(1).strip()
+                for key, field in (("trackers", "title"), ("goals", "title"), ("habits", "name"), ("projects", "name"), ("tasks", "title")):
+                    bp_copy[key] = [item for item in bp_copy.get(key, []) if needle not in str(item.get(field, "")).lower()]
+            num_match = re.search(r"(?:change|set)\s+([a-z0-9\s]{2,30}?)\s+(?:target\s+)?to\s+(\d+(?:\.\d+)?)", lower)
+            if num_match:
+                needle, new_val = num_match.group(1).strip(), float(num_match.group(2))
+                for key in ("trackers", "goals", "habits"):
+                    for item in bp_copy.get(key, []):
+                        label = str(item.get("title") or item.get("name") or "").lower()
+                        if needle in label:
+                            item["target_value"] = new_val
+            add_match = re.search(r"(?:add)\s+(?:a\s+|an\s+)?(?:task\s+)?([^,.]{3,80})", instruction, re.I)
+            if add_match:
+                title = add_match.group(1).strip()
+                bp_copy.setdefault("tasks", []).append(
+                    {"title": title[0].upper() + title[1:], "priority": "medium", "status": "todo", "estimated_minutes": 45}
+                )
+            bp_copy["summary"] = f"Refined blueprint: {instruction[:120]}"
+            updated_raw = bp_copy
+
+        return {
+            "ai_mode": ai_mode,
+            "provider": self.ai.provider if ai_mode == "hybrid_llm" else "deterministic",
+            "blueprint": _clean_blueprint(updated_raw, today_local),
         }
 
     def preview(self, user: User, prompt: str) -> dict[str, Any]:
@@ -656,6 +756,9 @@ Rules:
             .scalars()
             .all()
         }
+        created_goals: list[Goal] = []
+        created_habits: list[Habit] = []
+        created_tasks: list[Task] = []
         for idx, g in enumerate(bp["goals"]):
             if idx < len(raw_goals) and isinstance(raw_goals[idx], dict) and raw_goals[idx].get("selected") is False:
                 continue
@@ -689,6 +792,7 @@ Rules:
                     )
                 )
             existing_goal_titles.add(g["title"].lower())
+            created_goals.append(goal)
             counts["goals"] += 1
 
         # 5. Habits
@@ -707,21 +811,22 @@ Rules:
             if h["name"].lower() in existing_habit_names:
                 counts["skipped_duplicates"] += 1
                 continue
-            self.db.add(
-                Habit(
-                    user_id=user.id,
-                    name=h["name"],
-                    description=h["description"],
-                    color=h["color"],
-                    tracking_type=h["tracking_type"],
-                    target_value=Decimal(str(h["target_value"])),
-                    unit_label=h["unit_label"],
-                    frequency_type=h["frequency_type"],
-                    target_weekdays_json=[0, 1, 2, 3, 4] if h["frequency_type"] == "weekdays" else None,
-                    reminder_time=h["reminder_time"],
-                    start_date=today_local,
-                )
+            h_obj = Habit(
+                user_id=user.id,
+                name=h["name"],
+                description=h["description"],
+                color=h["color"],
+                tracking_type=h["tracking_type"],
+                target_value=Decimal(str(h["target_value"])),
+                unit_label=h["unit_label"],
+                frequency_type=h["frequency_type"],
+                target_weekdays_json=[0, 1, 2, 3, 4] if h["frequency_type"] == "weekdays" else None,
+                reminder_time=h["reminder_time"],
+                start_date=today_local,
             )
+            self.db.add(h_obj)
+            self.db.flush()
+            created_habits.append(h_obj)
             existing_habit_names.add(h["name"].lower())
             counts["habits"] += 1
 
@@ -782,21 +887,61 @@ Rules:
                 counts["skipped_duplicates"] += 1
                 continue
             linked_proj = project_map.get((tk["project_name"] or "").lower())
-            self.db.add(
-                Task(
-                    user_id=user.id,
-                    project_id=linked_proj.id if linked_proj else None,
-                    title=tk["title"],
-                    description=tk["description"],
-                    priority=tk["priority"],
-                    status=tk["status"],
-                    due_at=_to_utc_due(_parse_iso_date(tk["due_date"]), tz_name),
-                    estimated_minutes=tk["estimated_minutes"],
-                    sort_order=idx,
-                )
+            t_obj = Task(
+                user_id=user.id,
+                project_id=linked_proj.id if linked_proj else None,
+                title=tk["title"],
+                description=tk["description"],
+                priority=tk["priority"],
+                status=tk["status"],
+                due_at=_to_utc_due(_parse_iso_date(tk["due_date"]), tz_name),
+                estimated_minutes=tk["estimated_minutes"],
+                sort_order=idx,
             )
+            self.db.add(t_obj)
+            self.db.flush()
+            created_tasks.append(t_obj)
             existing_task_titles.add(tk["title"].lower())
             counts["tasks"] += 1
+
+        # 7b. Auto-link Goals <-> Tasks and Goals <-> Habits by keyword overlap
+        stopwords = {"and", "the", "for", "with", "daily", "master", "goal", "practice", "track", "build", "progress"}
+        linked_pairs = 0
+        for g_obj in created_goals:
+            g_words = {w for w in re.findall(r"[a-z]{3,}", g_obj.title.lower()) if w not in stopwords}
+            if not g_words:
+                continue
+            for t_obj in created_tasks:
+                t_words = {w for w in re.findall(r"[a-z]{3,}", t_obj.title.lower()) if w not in stopwords}
+                if g_words & t_words:
+                    self.db.add(GoalTaskLink(goal_id=g_obj.id, task_id=t_obj.id))
+                    linked_pairs += 1
+            for h_obj in created_habits:
+                h_words = {w for w in re.findall(r"[a-z]{3,}", h_obj.name.lower()) if w not in stopwords}
+                if g_words & h_words:
+                    self.db.add(GoalHabitLink(goal_id=g_obj.id, habit_id=h_obj.id))
+                    linked_pairs += 1
+        counts["goal_links"] = linked_pairs
+
+        # 7c. Optional travel plans captured in blueprint
+        counts["travels"] = 0
+        for tr_in in (blueprint_raw.get("travel_plans") or [])[:5]:
+            if isinstance(tr_in, dict) and tr_in.get("destination") and tr_in.get("departure_time"):
+                try:
+                    dep_dt = datetime.fromisoformat(str(tr_in["departure_time"]).replace("Z", "+00:00"))
+                    self.lifeos.create_travel_plan(
+                        user,
+                        TravelPlanCreateRequest(
+                            title=str(tr_in.get("title") or f"Trip to {tr_in['destination']}")[:150],
+                            destination=str(tr_in["destination"])[:150],
+                            departure_time=dep_dt if dep_dt.tzinfo else dep_dt.replace(tzinfo=UTC),
+                            transport_mode=tr_in.get("transport_mode") or "other",
+                            create_calendar_event=True,
+                        ),
+                    )
+                    counts["travels"] += 1
+                except Exception:
+                    pass
 
         # 8. Confirmed memories
         for m in bp["memories"]:

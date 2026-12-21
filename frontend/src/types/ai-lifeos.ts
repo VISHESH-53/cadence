@@ -329,6 +329,7 @@ export interface BootstrapBlueprint {
   habits: BootstrapHabitItem[];
   projects: BootstrapProjectItem[];
   tasks: BootstrapTaskItem[];
+  travel_plans?: { title: string; destination: string; departure_time: string; transport_mode: string }[];
   memories: { category: string; memory_key: string; memory_value: string }[];
   generate_daily_plan: boolean;
 }

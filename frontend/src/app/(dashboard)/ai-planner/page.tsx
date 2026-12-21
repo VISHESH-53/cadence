@@ -3,7 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Calendar,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Lock,
@@ -125,10 +128,25 @@ export default function AIPlannerPage() {
   });
 
   const blockMut = useMutation({
-    mutationFn: (vars: { id: string; is_locked?: boolean; status?: string }) =>
+    mutationFn: (vars: { id: string; is_locked?: boolean; status?: string; start_time?: string; end_time?: string }) =>
       aiApi.updatePlan(selectedDate, { blocks: [vars] }),
     onSuccess: () => invalidate(),
   });
+
+  const pushCalMut = useMutation({
+    mutationFn: () => aiApi.pushPlanToCalendar(selectedDate),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      toast.success(res.message);
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not mirror to calendar."),
+  });
+
+  const nudgeBlock = (b: { id: string; start_time: string; end_time: string }, deltaMins: number) => {
+    const ns = new Date(new Date(b.start_time).getTime() + deltaMins * 60_000).toISOString();
+    const ne = new Date(new Date(b.end_time).getTime() + deltaMins * 60_000).toISOString();
+    blockMut.mutate({ id: b.id, start_time: ns, end_time: ne });
+  };
 
   const addTravelMut = useMutation({
     mutationFn: () =>
@@ -222,12 +240,15 @@ export default function AIPlannerPage() {
               </div>
               <p className="text-xs leading-relaxed text-[var(--text)]">{plan.briefing_text}</p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {plan.status !== "approved" ? (
                 <Button size="sm" onClick={() => approveMut.mutate()} disabled={approveMut.isPending}>
                   <CheckCircle2 className="h-3.5 w-3.5" /> Approve plan
                 </Button>
               ) : null}
+              <Button variant="outline" size="sm" onClick={() => pushCalMut.mutate()} disabled={pushCalMut.isPending}>
+                <CalendarPlus className="h-3.5 w-3.5" /> Push to Calendar
+              </Button>
               <Button asChild variant="outline" size="sm">
                 <Link href="/ai-assistant">Ask AI</Link>
               </Button>
@@ -319,17 +340,37 @@ export default function AIPlannerPage() {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={b.is_locked ? "Unlock block" : "Lock block"}
-                    onClick={() => blockMut.mutate({ id: b.id, is_locked: !b.is_locked })}
-                    className={cn(
-                      "rounded p-1 hover:bg-[var(--surface-hover)] cursor-pointer",
-                      b.is_locked ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
-                    )}
-                  >
-                    {b.is_locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      title="Move 15 min earlier"
+                      aria-label="Move block 15 minutes earlier"
+                      onClick={() => nudgeBlock(b, -15)}
+                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Move 15 min later"
+                      aria-label="Move block 15 minutes later"
+                      onClick={() => nudgeBlock(b, 15)}
+                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={b.is_locked ? "Unlock block" : "Lock block"}
+                      onClick={() => blockMut.mutate({ id: b.id, is_locked: !b.is_locked })}
+                      className={cn(
+                        "rounded p-1 hover:bg-[var(--surface-hover)] cursor-pointer",
+                        b.is_locked ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                      )}
+                    >
+                      {b.is_locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
                 </div>
               ))
             )}

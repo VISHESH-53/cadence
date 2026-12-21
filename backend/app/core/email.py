@@ -160,3 +160,40 @@ class EmailService:
                 metadata={"tracker_id": tracker_id},
             )
         )
+
+    def send_weekly_digest(
+        self,
+        *,
+        to: str,
+        full_name: str,
+        period_label: str,
+        summary_text: str,
+        stats: dict[str, str | int],
+        priorities: list[str],
+    ) -> bool:
+        url = f"{self._settings.frontend_url.rstrip('/')}/weekly-planning"
+        stats_line = " · ".join(f"{k}: {v}" for k, v in stats.items())
+        prio_lines = "\n".join(f"• {p}" for p in priorities[:5]) if priorities else "No pending tasks due this week."
+        intro = (
+            f"Hi {full_name},\n\n"
+            f"Here is your Cadence Weekly Digest for {period_label}.\n\n"
+            f"{summary_text}\n\n"
+            f"{stats_line}\n\n"
+            f"Top priorities ahead:\n{prio_lines}"
+        )
+        return self.send(
+            OutboundEmail(
+                to=to,
+                subject=f"Your Cadence Weekly Digest ({period_label})",
+                text_body=f"{intro}\n\nOpen Weekly Planning: {url}",
+                html_body=_render_html(
+                    f"Weekly Digest · {period_label}",
+                    intro,
+                    "Open Weekly Planning",
+                    url,
+                    "You can toggle automatic weekly plans anytime under My AI Profile.",
+                ),
+                category="weekly_digest",
+                metadata={"period": period_label},
+            )
+        )

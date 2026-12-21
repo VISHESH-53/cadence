@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -495,3 +498,116 @@ def bootstrap_apply(
     db: Session = Depends(get_db),
 ):
     return AIBootstrapService(db).apply(user, payload.blueprint)
+
+
+class BootstrapRefineRequest(BaseModel):
+    blueprint: dict[str, Any]
+    instruction: str = Field(min_length=2, max_length=1000)
+
+
+@router.post("/bootstrap/refine", response_model=BootstrapPreviewResponse, dependencies=[Depends(verify_csrf)])
+def bootstrap_refine(
+    payload: BootstrapRefineRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AIBootstrapService(db).refine(user, payload.blueprint, payload.instruction)
+
+
+# --- Streaming AI Chat (Server-Sent Events) ---
+@router.post("/chat/stream", dependencies=[Depends(verify_csrf)])
+def chat_stream(
+    payload: AIChatRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    res = AIAssistantService(db).chat(
+        user,
+        message=payload.message,
+        conversation_id=payload.conversation_id,
+    )
+
+    def _event_gen():
+        text = res["reply"] or ""
+        chunk_size = 24
+        for idx in range(0, len(text), chunk_size):
+            delta = text[idx : idx + chunk_size]
+            yield f"data: {json.dumps({'type': 'delta', 'text': delta})}\n\n"
+        final_payload = {
+            "type": "done",
+            "conversation_id": str(res["conversation_id"]),
+            "ai_mode": res["ai_mode"],
+            "tool_trace": res["tool_trace"],
+            "proposed_actions": [a.model_dump() for a in res["proposed_actions"]],
+            "messages": [
+                {
+                    "id": str(m.id),
+                    "conversation_id": str(m.conversation_id),
+                    "role": m.role,
+                    "content": m.content,
+                    "metadata_json": m.metadata_json,
+                    "created_at": m.created_at.isoformat(),
+                }
+                for m in res["messages"]
+            ],
+        }
+        yield f"data: {json.dumps(final_payload)}\n\n"
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# --- Mirror Approved AI Daily Plan Blocks to Calendar ---
+@router.post("/planner/{plan_date}/push-to-calendar", response_model=MessageResponse, dependencies=[Depends(verify_csrf)])
+def push_plan_to_calendar(
+    plan_date: date,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.models.calendar import CalendarEvent
+
+    svc = AILifeOSService(db)
+    plan = svc.planner.get_plan_for_date(user, plan_date)
+    if plan is None:
+        raise NotFoundError("No daily plan exists for this date.", code="ai_plan_not_found")
+
+    pushed = 0
+    for b in plan.blocks:
+        if b.event_id is not None or b.activity_type in ("break", "meal"):
+            continue
+        ext_id = str(b.id)
+        existing = db.execute(
+            select(CalendarEvent).where(
+                CalendarEvent.user_id == user.id,
+                CalendarEvent.external_source == "ai_plan",
+                CalendarEvent.external_id == ext_id,
+            )
+        ).scalar_one_or_none()
+        color = "violet" if b.activity_type == "deep_work" else ("cyan" if b.activity_type == "travel" else ("emerald" if b.activity_type == "habit" else "blue"))
+        if existing:
+            existing.title = b.title
+            existing.start_at = b.start_time
+            existing.end_at = b.end_time
+        else:
+            db.add(
+                CalendarEvent(
+                    user_id=user.id,
+                    title=b.title,
+                    description=b.description,
+                    event_type="focus" if b.activity_type == "deep_work" else "event",
+                    color=color,
+                    timezone=plan.timezone,
+                    start_at=b.start_time,
+                    end_at=b.end_time,
+                    task_id=b.task_id,
+                    goal_id=b.goal_id,
+                    external_source="ai_plan",
+                    external_id=ext_id,
+                )
+            )
+            pushed += 1
+    db.commit()
+    return MessageResponse(message=f"Mirrored {pushed} block(s) to your Calendar.")

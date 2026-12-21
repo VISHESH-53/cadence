@@ -73,6 +73,8 @@ class CalendarEvent(Base):
     end_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     all_day: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     reminder_minutes_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    external_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

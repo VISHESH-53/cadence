@@ -90,6 +90,7 @@ class HabitLog(Base):
     log_date: Mapped[date] = mapped_column(Date, nullable=False)
     value: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=Decimal("1.00"))
     completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_freeze: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     logged_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
 

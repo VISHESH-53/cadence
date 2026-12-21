@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/controls";
 import { Input, Label, SelectField, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
 import { useAuth } from "@/features/auth/auth-context";
+import { IntegrationsSettingsPanel } from "@/features/settings/integrations-panel";
 import { ApiError } from "@/lib/api-client";
 import { cn, COLOR_DOT_CLASSES, formatDateTime, getInitials } from "@/lib/utils";
 import {
@@ -458,6 +459,8 @@ export default function SettingsPage() {
               ) : null}
             </div>
           </Panel>
+
+          <IntegrationsSettingsPanel />
 
           <Panel>
             <PanelHeader>

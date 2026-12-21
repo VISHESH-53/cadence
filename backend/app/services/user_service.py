@@ -16,6 +16,7 @@ from app.core.email import EmailService
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, UnauthorizedError
 from app.core.redis_client import get_cache
 from app.core.security import generate_opaque_token, hash_password, hash_token, verify_password
+from app.core.storage import ObjectStorageService
 from app.models.user import EmailVerificationToken, User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import AuthUserResponse, UserPreferencesBrief
@@ -198,15 +199,26 @@ class UserService:
                 img = img.convert("RGB")
                 img.thumbnail((512, 512))
                 filename = f"{uuid.uuid4().hex}.webp"
-                dest = self._avatar_dir() / filename
-                img.save(dest, format="WEBP", quality=85, method=4)
+                buf = io.BytesIO()
+                img.save(buf, format="WEBP", quality=85, method=4)
+                webp_bytes = buf.getvalue()
         except BadRequestError:
             raise
         except (UnidentifiedImageError, OSError) as exc:
             raise BadRequestError("File is not a valid image.", code="invalid_image") from exc
 
-        self._delete_local_avatar_file(user.profile.avatar_url)
-        user.profile.avatar_url = f"{self.settings.api_v1_prefix}/users/avatars/{filename}"
+        storage = ObjectStorageService(self.settings)
+        old_url = user.profile.avatar_url
+        uploaded_url = storage.put_bytes(f"avatars/{filename}", webp_bytes, "image/webp")
+        if uploaded_url:
+            storage.delete_public_url(old_url)
+            self._delete_local_avatar_file(old_url)
+            user.profile.avatar_url = uploaded_url
+        else:
+            dest = self._avatar_dir() / filename
+            dest.write_bytes(webp_bytes)
+            self._delete_local_avatar_file(old_url)
+            user.profile.avatar_url = f"{self.settings.api_v1_prefix}/users/avatars/{filename}"
         self.engagement.log_activity(
             user_id=user.id,
             action="user.avatar_updated",
@@ -219,6 +231,7 @@ class UserService:
         return serialize_auth_user(user)
 
     def remove_avatar(self, user: User) -> AuthUserResponse:
+        ObjectStorageService(self.settings).delete_public_url(user.profile.avatar_url)
         self._delete_local_avatar_file(user.profile.avatar_url)
         user.profile.avatar_url = None
         self.db.commit()

@@ -167,6 +167,72 @@ export const aiApi = {
   // One-Prompt Workspace Bootstrap
   bootstrapPreview: (prompt: string) =>
     apiRequest<BootstrapPreviewResponse>("/ai/bootstrap/preview", { method: "POST", body: { prompt } }),
+  bootstrapRefine: (blueprint: BootstrapBlueprint, instruction: string) =>
+    apiRequest<BootstrapPreviewResponse>("/ai/bootstrap/refine", {
+      method: "POST",
+      body: { blueprint, instruction },
+    }),
   bootstrapApply: (blueprint: BootstrapBlueprint) =>
     apiRequest<BootstrapApplyResponse>("/ai/bootstrap/apply", { method: "POST", body: { blueprint } }),
+  pushPlanToCalendar: (date: string) =>
+    apiRequest<MessageResponse>(`/ai/planner/${date}/push-to-calendar`, { method: "POST" }),
+  sendWeeklyDigestEmail: () =>
+    apiRequest<MessageResponse>("/ai/reviews/weekly/send-email", { method: "POST" }),
+  streamChat: async (
+    body: { conversation_id?: string; message: string },
+    onDelta: (delta: string) => void
+  ): Promise<AIChatResponse> => {
+    const csrfMatch =
+      typeof document !== "undefined" ? document.cookie.match(/(?:^|;\s*)cadence_csrf=([^;]+)/) : null;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (csrfMatch) headers["X-CSRF-Token"] = decodeURIComponent(csrfMatch[1]);
+    const res = await fetch("/api/v1/ai/chat/stream", {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify(body),
+    });
+    if (!res.ok || !res.body) {
+      return aiApi.chat(body);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullText = "";
+    let finalData: Partial<AIChatResponse> | null = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const raw of parts) {
+        const line = raw.trim();
+        if (!line.startsWith("data:")) continue;
+        try {
+          const evt = JSON.parse(line.slice(5).trim());
+          if (evt.type === "delta" && evt.text) {
+            fullText += evt.text;
+            onDelta(fullText);
+          } else if (evt.type === "done") {
+            finalData = evt;
+          }
+        } catch {
+          // ignore malformed keepalive chunk
+        }
+      }
+    }
+    if (!finalData || !finalData.conversation_id) {
+      return aiApi.chat(body);
+    }
+    return {
+      conversation_id: finalData.conversation_id,
+      reply: fullText,
+      ai_mode: finalData.ai_mode || "deterministic",
+      tool_trace: finalData.tool_trace || [],
+      proposed_actions: finalData.proposed_actions || [],
+      suggested_prompts: [],
+      messages: finalData.messages || [],
+    };
+  },
 };

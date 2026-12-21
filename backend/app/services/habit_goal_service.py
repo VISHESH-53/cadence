@@ -80,6 +80,7 @@ class HabitService:
     def _serialize(self, h: Habit, today: date) -> HabitResponse:
         logs_by_date = {log.log_date: log for log in h.logs}
         completed_dates = {d for d, log in logs_by_date.items() if log.completed}
+        freeze_dates = {d for d, log in logs_by_date.items() if log.is_freeze}
         cur, longest, pct_30d = compute_habit_streaks(
             completed_dates=completed_dates,
             habit_start=h.start_date,
@@ -88,6 +89,7 @@ class HabitService:
             interval_days=h.interval_days,
             target_weekdays=list(h.target_weekdays_json or []),
             rest_weekdays=list(h.rest_weekdays_json or []),
+            freeze_dates=freeze_dates,
         )
         scheduled_today = (not h.is_paused) and is_habit_scheduled_on(
             check_date=today,
@@ -116,6 +118,7 @@ class HabitService:
                     "label": d.strftime("%a"),
                     "scheduled": sched,
                     "completed": bool(lg and lg.completed),
+                    "is_freeze": bool(lg and lg.is_freeze),
                     "value": float(lg.value) if lg else 0.0,
                 }
             )
@@ -139,6 +142,7 @@ class HabitService:
             completion_pct_30d=pct_30d,
             scheduled_today=scheduled_today,
             completed_today=bool(today_log and today_log.completed),
+            frozen_today=bool(today_log and today_log.is_freeze),
             today_value=float(today_log.value) if today_log else 0.0,
             week_days=week_days,
             created_at=h.created_at,
@@ -184,6 +188,7 @@ class HabitService:
                     "date": d.isoformat(),
                     "scheduled": sched,
                     "completed": bool(lg and lg.completed),
+                    "is_freeze": bool(lg and lg.is_freeze),
                     "value": float(lg.value) if lg else 0.0,
                 }
             )
@@ -233,6 +238,7 @@ class HabitService:
                     log_date=lg.log_date,
                     value=float(lg.value),
                     completed=lg.completed,
+                    is_freeze=lg.is_freeze,
                     note=lg.note,
                     logged_at=lg.logged_at,
                 )
@@ -323,13 +329,18 @@ class HabitService:
         ).scalar_one_or_none()
 
         is_completed = (
-            payload.completed
-            if payload.completed is not None
-            else (payload.value >= h.target_value)
+            False
+            if payload.is_freeze
+            else (
+                payload.completed
+                if payload.completed is not None
+                else (payload.value >= h.target_value)
+            )
         )
         if existing:
-            existing.value = payload.value
+            existing.value = Decimal("0.00") if payload.is_freeze else payload.value
             existing.completed = is_completed
+            existing.is_freeze = payload.is_freeze
             if payload.note is not None:
                 existing.note = payload.note.strip() or None
             existing.logged_at = _utcnow()
@@ -339,18 +350,20 @@ class HabitService:
                     user_id=user.id,
                     habit_id=h.id,
                     log_date=target_date,
-                    value=payload.value,
+                    value=Decimal("0.00") if payload.is_freeze else payload.value,
                     completed=is_completed,
+                    is_freeze=payload.is_freeze,
                     note=payload.note.strip() if payload.note else None,
                     logged_at=_utcnow(),
                 )
             )
+        label = "Froze streak for" if payload.is_freeze else ("Completed" if is_completed else "Logged")
         self.eng.log_activity(
             user_id=user.id,
             action="habit.logged",
             entity_type="habit",
             entity_id=h.id,
-            summary=f'{"Completed" if is_completed else "Logged"} habit "{h.name}" for {target_date.isoformat()}.',
+            summary=f'{label} habit "{h.name}" for {target_date.isoformat()}.',
         )
         self.db.commit()
         self.db.expire_all()

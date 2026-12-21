@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
+import { VoiceInputButton } from "@/components/ui/voice-input";
 import { AIStatusBanner } from "@/features/ai/ai-status-banner";
 import { cn } from "@/lib/utils";
 import { aiApi } from "@/services/ai-api";
@@ -48,6 +49,7 @@ export default function AIAssistantPage() {
   const [pendingActions, setPendingActions] = useState<ProposedAction[]>([]);
   const [executedIds, setExecutedIds] = useState<Record<string, boolean>>({});
   const [input, setInput] = useState("");
+  const [streamingReply, setStreamingReply] = useState<string | null>(null);
 
   const { data: status } = useQuery({ queryKey: ["ai-status"], queryFn: () => aiApi.status() });
   const { data: convs = [] } = useQuery({
@@ -67,16 +69,25 @@ export default function AIAssistantPage() {
   };
 
   const chatMut = useMutation({
-    mutationFn: (text: string) =>
-      aiApi.chat({ conversation_id: activeConvId || undefined, message: text }),
+    mutationFn: async (text: string) => {
+      setStreamingReply("");
+      return aiApi.streamChat(
+        { conversation_id: activeConvId || undefined, message: text },
+        (partial) => setStreamingReply(partial)
+      );
+    },
     onSuccess: async (res) => {
+      setStreamingReply(null);
       setActiveConvId(res.conversation_id);
       setMessages(res.messages);
       setPendingActions(res.proposed_actions || []);
       setInput("");
       await queryClient.invalidateQueries({ queryKey: ["ai-conversations"] });
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Assistant request failed."),
+    onError: (err) => {
+      setStreamingReply(null);
+      toast.error(err instanceof Error ? err.message : "Assistant request failed.");
+    },
   });
 
   const execMut = useMutation({
@@ -228,6 +239,12 @@ export default function AIAssistantPage() {
               ))
             )}
 
+            {streamingReply !== null ? (
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed bg-[var(--surface-subtle)] border-[var(--border)] text-[var(--text)]">
+                {streamingReply ? renderFormattedText(streamingReply) : "Thinking..."}
+              </div>
+            ) : null}
+
             {pendingActions.length > 0 ? (
               <div className="space-y-2 pt-2">
                 {pendingActions.map((act) => {
@@ -281,6 +298,7 @@ export default function AIAssistantPage() {
                 }
               }}
             />
+            <VoiceInputButton onTranscript={(t) => setInput((p) => (p ? `${p} ${t}` : t))} />
             <Button type="submit" disabled={!input.trim() || chatMut.isPending}>
               {chatMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               <span>Send</span>

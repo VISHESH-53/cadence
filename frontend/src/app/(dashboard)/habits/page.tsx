@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Flame, Pause, Play, Plus, Repeat } from "lucide-react";
+import { Check, Flame, Pause, Play, Plus, Repeat, Snowflake } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import React, { Suspense, useEffect, useState } from "react";
@@ -77,8 +77,19 @@ function HabitsPageInner() {
   });
 
   const logMut = useMutation({
-    mutationFn: ({ h, logDate, value, completed }: { h: Habit; logDate: string; value: number; completed: boolean }) =>
-      habitsApi.log(h.id, { log_date: logDate, value, completed }),
+    mutationFn: ({
+      h,
+      logDate,
+      value,
+      completed,
+      is_freeze,
+    }: {
+      h: Habit;
+      logDate: string;
+      value: number;
+      completed: boolean;
+      is_freeze?: boolean;
+    }) => habitsApi.log(h.id, { log_date: logDate, value, completed, is_freeze }),
     onSuccess: () => void invalidate(),
   });
 
@@ -169,12 +180,14 @@ function HabitsPageInner() {
                             "mx-auto flex h-7 w-7 items-center justify-center rounded-md border transition-colors cursor-pointer",
                             wd.completed
                               ? "border-emerald-600 bg-emerald-600 text-white"
+                              : wd.is_freeze
+                              ? "border-cyan-500 bg-cyan-50 text-cyan-600 dark:bg-cyan-950/40"
                               : wd.scheduled
                               ? "border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)]"
                               : "border-dashed border-[var(--border)] bg-[var(--surface-subtle)]/50 text-[var(--text-muted)]"
                           )}
                         >
-                          {wd.completed ? <Check className="h-3.5 w-3.5" /> : null}
+                          {wd.completed ? <Check className="h-3.5 w-3.5" /> : wd.is_freeze ? <Snowflake className="h-3.5 w-3.5" /> : null}
                         </button>
                       </td>
                     ))}
@@ -190,6 +203,27 @@ function HabitsPageInner() {
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         {h.is_paused ? <Badge variant="amber">Paused</Badge> : null}
+                        {h.frozen_today ? <Badge variant="blue">Frozen</Badge> : null}
+                        <Button
+                          variant="ghost"
+                          size="iconSm"
+                          title={h.frozen_today ? "Unfreeze today" : "Freeze today (rest/travel day keeps streak)"}
+                          aria-label={`Freeze streak today for ${h.name}`}
+                          onClick={() => {
+                            const todayStr = h.week_days[h.week_days.length - 1]?.date;
+                            if (!todayStr) return;
+                            logMut.mutate({
+                              h,
+                              logDate: todayStr,
+                              value: 0,
+                              completed: false,
+                              is_freeze: !h.frozen_today,
+                            });
+                            toast.success(h.frozen_today ? "Freeze removed." : "Streak frozen for today (travel/rest day).");
+                          }}
+                        >
+                          <Snowflake className={cn("h-3.5 w-3.5", h.frozen_today ? "text-cyan-600" : "")} />
+                        </Button>
                         <Button
                           variant="ghost"
                           size="iconSm"

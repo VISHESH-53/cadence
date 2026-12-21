@@ -19,6 +19,7 @@ import { ErrorPanel, PageHeader } from "@/components/shared/states";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader, ProgressBar, Skeleton } from "@/components/ui/primitives";
 import { cn, COLOR_DOT_CLASSES, COLOR_HEX } from "@/lib/utils";
+import { apiRequest } from "@/lib/api-client";
 import { insightsApi } from "@/services/api";
 import { extendedAnalyticsApi } from "@/services/productivity-api";
 import type { AnalyticsRange, PeriodComparison } from "@/types/api";
@@ -128,6 +129,19 @@ export default function AnalyticsPage() {
         date_to: to.toISOString().slice(0, 10),
       });
     },
+    enabled: mode === "productivity",
+  });
+
+  const { data: energy } = useQuery({
+    queryKey: ["energy-insights", range],
+    queryFn: () =>
+      apiRequest<{
+        avg_energy: number | null;
+        review_count: number;
+        best_focus_window: string | null;
+        focus_by_window: { morning: number; afternoon: number; evening: number };
+        recommendation: string;
+      }>(`/analytics/energy-insights?days=${range === "7d" ? 7 : range === "90d" ? 90 : 30}`),
     enabled: mode === "productivity",
   });
 
@@ -340,6 +354,30 @@ export default function AnalyticsPage() {
                   </div>
                 </Panel>
               </div>
+
+              {energy ? (
+                <Panel className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-[var(--text)]">Energy vs. Focus Patterns</h2>
+                      <p className="text-xs text-[var(--text-muted)]">{energy.recommendation}</p>
+                    </div>
+                    <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
+                      Avg energy: {energy.avg_energy !== null ? `${energy.avg_energy}/5` : "—"} ({energy.review_count} reviews)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 text-center text-xs">
+                    {(["morning", "afternoon", "evening"] as const).map((win) => (
+                      <div key={win} className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+                        <p className="capitalize text-[11px] text-[var(--text-muted)]">{win}</p>
+                        <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--text)]">
+                          {energy.focus_by_window[win]}m
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </Panel>
+              ) : null}
             </div>
           )}
         </>

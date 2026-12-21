@@ -202,18 +202,14 @@ def compute_habit_streaks(
     interval_days: int,
     target_weekdays: list[int] | None,
     rest_weekdays: list[int] | None,
+    freeze_dates: set[date] | None = None,
     lookback_days: int = 366,
 ) -> tuple[int, int, float]:
-    """Compute (current_streak, longest_streak, 30d_completion_pct) honoring schedule & rest days.
+    """Compute (current_streak, longest_streak, 30d_completion_pct) honoring schedule, rest & freeze days.
 
     Historical completed dates are never altered when a schedule changes.
     """
-    earliest = max(habit_start, today - timedelta(days=lookback_days))
-    if completed_dates:
-        earliest = min(earliest, min(completed_dates))
-    earliest = max(earliest, habit_start - timedelta(days=365)) if habit_start > earliest else earliest
-
-    # Build chronological list of scheduled days from habit_start..today (capped for perf)
+    frozen = freeze_dates or set()
     scan_start = max(habit_start, today - timedelta(days=lookback_days))
     scheduled_days: list[date] = []
     cursor = scan_start
@@ -229,7 +225,7 @@ def compute_habit_streaks(
             scheduled_days.append(cursor)
         cursor += timedelta(days=1)
 
-    # Longest streak across scheduled days (plus bonus if completed on a rest day!)
+    # Longest streak across scheduled days (freeze days keep run alive without incrementing)
     longest = 0
     run = 0
     for d in scheduled_days:
@@ -237,25 +233,29 @@ def compute_habit_streaks(
             run += 1
             if run > longest:
                 longest = run
+        elif d in frozen:
+            continue
         else:
             run = 0
 
-    # Current streak counting backwards from today; if today is scheduled & not yet done, grace to previous scheduled day
+    # Current streak counting backwards from today; freeze days protect streak, today unlogged gets grace
     current = 0
     for idx in range(len(scheduled_days) - 1, -1, -1):
         d = scheduled_days[idx]
         if d in completed_dates:
             current += 1
+        elif d in frozen:
+            continue
         elif d == today and current == 0:
             continue
         else:
             break
 
-    # 30-day completion rate
+    # 30-day completion rate (exclude frozen travel/sick days from denominator)
     window_start = max(habit_start, today - timedelta(days=29))
-    recent_scheduled = [d for d in scheduled_days if d >= window_start]
+    recent_scheduled = [d for d in scheduled_days if d >= window_start and d not in frozen]
     if not recent_scheduled:
-        pct = 100.0 if completed_dates else 0.0
+        pct = 100.0 if (completed_dates or frozen) else 0.0
     else:
         done_recent = sum(1 for d in recent_scheduled if d in completed_dates)
         pct = round((done_recent / len(recent_scheduled)) * 100.0, 1)

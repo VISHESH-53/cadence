@@ -329,6 +329,7 @@ class HabitLogRequest(BaseModel):
     log_date: date | None = None
     value: Decimal = Field(default=Decimal("1"), ge=0, max_digits=10, decimal_places=2)
     completed: bool | None = None
+    is_freeze: bool = False
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -338,6 +339,7 @@ class HabitLogResponse(BaseModel):
     log_date: date
     value: float
     completed: bool
+    is_freeze: bool = False
     note: str | None = None
     logged_at: datetime
 
@@ -362,6 +364,7 @@ class HabitResponse(BaseModel):
     completion_pct_30d: float = 0.0
     scheduled_today: bool = True
     completed_today: bool = False
+    frozen_today: bool = False
     today_value: float = 0.0
     week_days: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime

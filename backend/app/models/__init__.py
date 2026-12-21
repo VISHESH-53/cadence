@@ -24,6 +24,11 @@ from app.models.goal import (
     GoalTaskLink,
 )
 from app.models.habit import Habit, HabitLog
+from app.models.integrations import (
+    GoogleCalendarConnection,
+    PushSubscription,
+    SharedProgressLink,
+)
 from app.models.planner import DailyNote, DailyPlan, DailyPriority, FocusSession
 from app.models.project import Project, ProjectMilestone
 from app.models.task import (
@@ -99,4 +104,7 @@ __all__ = [
     "AIPlanChange",
     "AIReview",
     "AIUsageLog",
+    "GoogleCalendarConnection",
+    "PushSubscription",
+    "SharedProgressLink",
 ]

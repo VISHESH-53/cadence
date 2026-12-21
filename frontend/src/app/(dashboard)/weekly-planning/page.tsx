@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarRange, CheckCircle2, Sparkles } from "lucide-react";
+import { CalendarRange, CheckCircle2, Mail, Sparkles } from "lucide-react";
 import React from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/states";
@@ -28,6 +28,12 @@ export default function WeeklyPlanningPage() {
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not generate weekly report."),
   });
 
+  const emailMut = useMutation({
+    mutationFn: () => aiApi.sendWeeklyDigestEmail(),
+    onSuccess: (res) => toast.success(res.message),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not send digest email."),
+  });
+
   const latest = history.find((r) => r.review_type === "weekly_plan" || r.review_type === "weekly_review");
   const payload = (latest?.payload_json || {}) as {
     weekly_priorities?: { id: string; title: string; priority: string; due_at: string | null }[];
@@ -49,12 +55,15 @@ export default function WeeklyPlanningPage() {
         title="Weekly Planning"
         description="Analyze weekly priorities, goal targets, habits, calendar events, and upcoming travel."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => weeklyMut.mutate("plan")} disabled={weeklyMut.isPending}>
               <Sparkles className="h-3.5 w-3.5" /> Generate weekly plan
             </Button>
             <Button variant="outline" size="sm" onClick={() => weeklyMut.mutate("review")} disabled={weeklyMut.isPending}>
               <CheckCircle2 className="h-3.5 w-3.5" /> Run weekly review
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => emailMut.mutate()} disabled={emailMut.isPending}>
+              <Mail className="h-3.5 w-3.5" /> Email digest
             </Button>
           </div>
         }

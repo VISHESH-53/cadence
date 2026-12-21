@@ -11,6 +11,7 @@ from app.api.v1 import (
     calendar_planner_focus,
     habits_goals,
     health,
+    integrations,
     projects,
     tasks,
     trackers,
@@ -28,3 +29,4 @@ api_router.include_router(habits_goals.router)
 api_router.include_router(calendar_planner_focus.router)
 api_router.include_router(analytics.router)
 api_router.include_router(ai_lifeos.router)
+api_router.include_router(integrations.router)
