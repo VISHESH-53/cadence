@@ -464,3 +464,23 @@ class AIPlanChangeResponse(BaseModel):
     change_summary_json: dict[str, Any]
     approved_at: datetime | None
     created_at: datetime
+
+
+class BootstrapPreviewRequest(BaseModel):
+    prompt: str = Field(min_length=5, max_length=3500)
+
+
+class BootstrapPreviewResponse(BaseModel):
+    ai_mode: Literal["hybrid_llm", "deterministic"]
+    provider: str
+    blueprint: dict[str, Any]
+
+
+class BootstrapApplyRequest(BaseModel):
+    blueprint: dict[str, Any]
+
+
+class BootstrapApplyResponse(BaseModel):
+    created: dict[str, int]
+    daily_plan_id: str | None = None
+    message: str

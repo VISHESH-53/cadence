@@ -308,3 +308,61 @@ def test_cross_user_isolation_and_automation_idempotency(client: TestClient, tes
     assert client.delete(f"/api/v1/ai/travel/{tr['id']}", headers=csrf2).status_code == 404
     assert client.get(f"/api/v1/ai/conversations/{conv['conversation_id']}").status_code == 404
     assert client.delete(f"/api/v1/ai/conversations/{conv['conversation_id']}", headers=csrf2).status_code == 404
+
+
+def test_one_prompt_workspace_bootstrap_preview_apply_and_dedupe(client: TestClient) -> None:
+    register_user(client, email="bootstrap@example.com")
+    csrf = get_csrf_headers(client)
+
+    prompt = (
+        "I'm a final-year CS student waking at 7am, college 09:00-16:00, commute 30 min, sleep at 11pm. "
+        "I want to master DSA (150 problems in 3 months), build a SaaS Portfolio project, "
+        "keep a daily Gym (60 min) and Reading (20 min) habit, track my GPA and ML coursework, "
+        "and submit my ML assignment by Friday."
+    )
+
+    # 1. Preview makes ZERO database writes
+    rp = client.post("/api/v1/ai/bootstrap/preview", json={"prompt": prompt}, headers=csrf)
+    assert rp.status_code == 200
+    bp = rp.json()["blueprint"]
+    assert len(bp["trackers"]) >= 2
+    assert len(bp["goals"]) >= 1
+    assert len(bp["habits"]) >= 2
+    assert len(bp["projects"]) >= 1
+    assert len(bp["tasks"]) >= 1
+    assert bp["profile_updates"]["work_hours"] == "09:00-16:00"
+    assert bp["profile_updates"]["commute_minutes"] == 30
+
+    assert client.get("/api/v1/trackers").json()["items"] == []
+    assert client.get("/api/v1/goals").json() == []
+    assert client.get("/api/v1/habits").json() == []
+    assert client.get("/api/v1/projects").json() == []
+
+    # 2. Apply creates everything atomically & builds daily plan including goals (verifies Goal.status fix!)
+    ra = client.post("/api/v1/ai/bootstrap/apply", json={"blueprint": bp}, headers=csrf)
+    assert ra.status_code == 201
+    created = ra.json()["created"]
+    assert created["trackers"] >= 2
+    assert created["goals"] >= 1
+    assert created["habits"] >= 2
+    assert created["projects"] >= 1
+    assert created["tasks"] >= 1
+    assert ra.json()["daily_plan_id"] is not None
+
+    # Confirm real DB persistence across all 5 modules + AI Daily Planner sees active goal
+    assert len(client.get("/api/v1/trackers").json()["items"]) == created["trackers"]
+    assert len(client.get("/api/v1/goals").json()) == created["goals"]
+    assert len(client.get("/api/v1/habits").json()) == created["habits"]
+    assert len(client.get("/api/v1/projects").json()) == created["projects"]
+    assert len(client.get("/api/v1/tasks").json()["items"]) == created["tasks"]
+    today_plan = client.get("/api/v1/ai/planner/today").json()
+    assert today_plan is not None
+    assert today_plan["context_snapshot"]["goals_count"] == created["goals"]
+
+    # 3. Re-applying same blueprint skips duplicates cleanly
+    ra2 = client.post("/api/v1/ai/bootstrap/apply", json={"blueprint": bp}, headers=csrf)
+    assert ra2.status_code == 201
+    assert ra2.json()["created"]["skipped_duplicates"] >= 5
+    assert ra2.json()["created"]["trackers"] == 0
+    assert ra2.json()["created"]["goals"] == 0
+

@@ -783,7 +783,11 @@ class AILifeOSService:
         if sync_existing_data:
             goals = list(
                 self.db.execute(
-                    select(Goal).where(Goal.user_id == user.id, Goal.deleted_at.is_(None), Goal.status == "active")
+                    select(Goal).where(
+                    Goal.user_id == user.id,
+                    Goal.deleted_at.is_(None),
+                    Goal.status.in_(("not_started", "in_progress")),
+                )
                 )
                 .scalars()
                 .all()
@@ -1379,7 +1383,11 @@ class AILifeOSService:
         )
         goals = list(
             self.db.execute(
-                select(Goal).where(Goal.user_id == user.id, Goal.deleted_at.is_(None), Goal.status == "active")
+                select(Goal).where(
+                    Goal.user_id == user.id,
+                    Goal.deleted_at.is_(None),
+                    Goal.status.in_(("not_started", "in_progress")),
+                )
             )
             .scalars()
             .all()

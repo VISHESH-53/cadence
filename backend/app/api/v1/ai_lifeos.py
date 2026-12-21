@@ -31,6 +31,10 @@ from app.schemas.ai_lifeos import (
     AIReviewResponse,
     AIStatusResponse,
     AIUsageSummaryResponse,
+    BootstrapApplyRequest,
+    BootstrapApplyResponse,
+    BootstrapPreviewRequest,
+    BootstrapPreviewResponse,
     DailyReviewRequest,
     ExecuteActionRequest,
     ExecuteActionResponse,
@@ -53,6 +57,7 @@ from app.schemas.ai_lifeos import (
 )
 from app.schemas.common import MessageResponse
 from app.services.ai_assistant_service import AIAssistantService
+from app.services.ai_bootstrap_service import AIBootstrapService
 from app.services.ai_lifeos_service import AILifeOSService
 from app.services.travel_routing_service import TravelRoutingService
 
@@ -471,3 +476,22 @@ def delete_travel_plan(
 ):
     AILifeOSService(db).delete_travel_plan(user, travel_id)
     return MessageResponse(message="Travel plan deleted.")
+
+
+# --- One-Prompt Workspace Bootstrap ---
+@router.post("/bootstrap/preview", response_model=BootstrapPreviewResponse, dependencies=[Depends(verify_csrf)])
+def bootstrap_preview(
+    payload: BootstrapPreviewRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AIBootstrapService(db).preview(user, payload.prompt)
+
+
+@router.post("/bootstrap/apply", response_model=BootstrapApplyResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_csrf)])
+def bootstrap_apply(
+    payload: BootstrapApplyRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AIBootstrapService(db).apply(user, payload.blueprint)

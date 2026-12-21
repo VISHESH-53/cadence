@@ -262,3 +262,85 @@ export interface AIBriefing {
   plan_status: string | null;
   ai_mode: AIMode;
 }
+
+export interface BootstrapTrackerItem {
+  selected: boolean;
+  title: string;
+  description: string | null;
+  category_name: string;
+  priority: "low" | "medium" | "high" | "urgent";
+  metric_unit: "percent" | "count" | "hours" | "boolean" | "custom";
+  custom_unit_label: string | null;
+  target_value: number;
+  due_date: string | null;
+}
+
+export interface BootstrapGoalItem {
+  selected: boolean;
+  title: string;
+  description: string | null;
+  category_name: string;
+  priority: "low" | "medium" | "high" | "urgent";
+  unit_label: string;
+  target_value: number;
+  due_date: string | null;
+  milestones: string[];
+}
+
+export interface BootstrapHabitItem {
+  selected: boolean;
+  name: string;
+  description: string | null;
+  color: string;
+  tracking_type: "boolean" | "numeric" | "duration";
+  target_value: number;
+  unit_label: string | null;
+  frequency_type: "daily" | "weekdays" | "weekly_days" | "custom_interval";
+  reminder_time: string | null;
+}
+
+export interface BootstrapProjectItem {
+  selected: boolean;
+  name: string;
+  description: string | null;
+  color: string;
+  priority: "low" | "medium" | "high" | "urgent";
+  due_date: string | null;
+  milestones: string[];
+}
+
+export interface BootstrapTaskItem {
+  selected: boolean;
+  title: string;
+  description: string | null;
+  priority: "low" | "medium" | "high" | "urgent";
+  status: "inbox" | "todo" | "in_progress";
+  project_name: string | null;
+  due_date: string | null;
+  estimated_minutes: number | null;
+}
+
+export interface BootstrapBlueprint {
+  summary: string;
+  profile_updates: Record<string, unknown>;
+  categories: { name: string; color: string }[];
+  trackers: BootstrapTrackerItem[];
+  goals: BootstrapGoalItem[];
+  habits: BootstrapHabitItem[];
+  projects: BootstrapProjectItem[];
+  tasks: BootstrapTaskItem[];
+  memories: { category: string; memory_key: string; memory_value: string }[];
+  generate_daily_plan: boolean;
+}
+
+export interface BootstrapPreviewResponse {
+  ai_mode: AIMode;
+  provider: string;
+  blueprint: BootstrapBlueprint;
+}
+
+export interface BootstrapApplyResponse {
+  created: Record<string, number>;
+  daily_plan_id: string | null;
+  message: string;
+}

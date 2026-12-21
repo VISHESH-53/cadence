@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, MessageSquarePlus, Send, Sparkles, Trash2 } from "lucide-react";
+import { Check, Loader2, MessageSquarePlus, Send, Sparkles, Trash2, Wand2 } from "lucide-react";
+import Link from "next/link";
 import React, { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/states";
@@ -113,17 +114,24 @@ export default function AIAssistantPage() {
         title="AI Assistant"
         description="Context-aware assistant wired to your tasks, goals, habits, calendar, and travel plans."
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setActiveConvId(null);
-              setMessages([]);
-              setPendingActions([]);
-            }}
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5" /> New chat
-          </Button>
+          <div className="flex gap-2">
+            <Button asChild size="sm">
+              <Link href="/ai-setup">
+                <Wand2 className="h-3.5 w-3.5" /> 1-Prompt Setup
+              </Link>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setActiveConvId(null);
+                setMessages([]);
+                setPendingActions([]);
+              }}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" /> New chat
+            </Button>
+          </div>
         }
       />
 

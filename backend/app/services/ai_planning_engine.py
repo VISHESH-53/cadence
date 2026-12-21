@@ -221,7 +221,11 @@ class AIPlanningEngine:
         goals = list(
             self.db.execute(
                 select(Goal)
-                .where(Goal.user_id == user.id, Goal.deleted_at.is_(None), Goal.status == "active")
+                .where(
+                    Goal.user_id == user.id,
+                    Goal.deleted_at.is_(None),
+                    Goal.status.in_(("not_started", "in_progress")),
+                )
                 .order_by(Goal.due_date.asc().nulls_last())
             )
             .scalars()

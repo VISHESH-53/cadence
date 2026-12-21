@@ -11,6 +11,9 @@ import type {
   AIReview,
   AIStatus,
   AIUsageSummary,
+  BootstrapApplyResponse,
+  BootstrapBlueprint,
+  BootstrapPreviewResponse,
   MemoryCategory,
   OnboardingMessageResponse,
   OnboardingStartResponse,
@@ -160,4 +163,10 @@ export const aiApi = {
     create_calendar_event?: boolean;
   }) => apiRequest<TravelPlan>("/ai/travel", { method: "POST", body }),
   deleteTravel: (id: string) => apiRequest<MessageResponse>(`/ai/travel/${id}`, { method: "DELETE" }),
+
+  // One-Prompt Workspace Bootstrap
+  bootstrapPreview: (prompt: string) =>
+    apiRequest<BootstrapPreviewResponse>("/ai/bootstrap/preview", { method: "POST", body: { prompt } }),
+  bootstrapApply: (blueprint: BootstrapBlueprint) =>
+    apiRequest<BootstrapApplyResponse>("/ai/bootstrap/apply", { method: "POST", body: { blueprint } }),
 };

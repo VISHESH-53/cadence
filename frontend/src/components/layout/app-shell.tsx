@@ -27,6 +27,7 @@ import {
   Target,
   Timer,
   UserCog,
+  Wand2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -65,6 +66,7 @@ const NAV_GROUPS = [
   {
     label: "AI LifeOS",
     items: [
+      { href: "/ai-setup", label: "1-Prompt Setup", icon: Wand2 },
       { href: "/ai-assistant", label: "AI Assistant", icon: Sparkles },
       { href: "/ai-planner", label: "AI Daily Planner", icon: Calendar },
       { href: "/weekly-planning", label: "Weekly Planning", icon: CalendarRange },
