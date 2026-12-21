@@ -168,10 +168,15 @@ export default function DashboardPage() {
               title="No trackers yet"
               description="Create your first tracker to start recording historical progress, monitoring deadlines, and building real analytics."
               action={
-                <Button onClick={() => setCreateOpen(true)}>
-                  <Plus className="h-4 w-4" />
-                  <span>Create your first tracker</span>
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button onClick={() => setCreateOpen(true)}>
+                    <Plus className="h-4 w-4" />
+                    <span>Create your first tracker</span>
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link href="/ai-setup">Set up everything in 1 prompt</Link>
+                  </Button>
+                </div>
               }
             />
           ) : (

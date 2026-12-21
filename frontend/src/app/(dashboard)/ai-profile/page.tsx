@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { ErrorPanel, PageHeader } from "@/components/shared/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Label, SelectField } from "@/components/ui/input";
 import { Panel, PanelHeader, Skeleton } from "@/components/ui/primitives";
 import { AIStatusBanner } from "@/features/ai/ai-status-banner";
@@ -71,6 +72,7 @@ export default function AIProfilePage() {
   const [pomoMin, setPomoMin] = useState("50");
   const [maxProd, setMaxProd] = useState("6");
   const [chronotype, setChronotype] = useState("balanced");
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -161,6 +163,7 @@ export default function AIProfilePage() {
   const resetMut = useMutation({
     mutationFn: () => aiApi.resetMemories(),
     onSuccess: (res) => {
+      setConfirmResetOpen(false);
       invalidate();
       toast.success(res.message);
     },
@@ -338,11 +341,7 @@ export default function AIProfilePage() {
               size="sm"
               className="w-full"
               disabled={resetMut.isPending}
-              onClick={() => {
-                if (window.confirm("Reset your AI profile and delete all stored memories?")) {
-                  resetMut.mutate();
-                }
-              }}
+              onClick={() => setConfirmResetOpen(true)}
             >
               <RotateCcw className="h-3.5 w-3.5" /> Reset AI Memory
             </Button>
@@ -476,6 +475,28 @@ export default function AIProfilePage() {
           )}
         </div>
       </Panel>
+
+      <Dialog open={confirmResetOpen} onOpenChange={setConfirmResetOpen}>
+        <DialogContent
+          title="Reset AI profile & memory?"
+          description="This permanently removes all stored AI memories and resets your onboarding summary. Your tasks, trackers, habits, goals, and projects remain safe."
+          className="max-w-sm"
+        >
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" size="sm" onClick={() => setConfirmResetOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={resetMut.isPending}
+              onClick={() => resetMut.mutate()}
+            >
+              {resetMut.isPending ? "Resetting..." : "Yes, reset memory"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

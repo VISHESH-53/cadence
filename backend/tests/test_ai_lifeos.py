@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from alembic import command
@@ -154,7 +154,7 @@ def test_travel_planner_reschedule_assistant_and_reviews(client: TestClient) -> 
     csrf = get_csrf_headers(client)
 
     # Seed task, fixed calendar event, and travel plan
-    tomorrow = date.today() + timedelta(days=1)
+    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
     assert client.post(
         "/api/v1/tasks",
         json={

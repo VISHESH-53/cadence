@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluatePasswordStrength, formatMetricValue, getInitials } from "@/lib/utils";
+import { evaluatePasswordStrength, formatDateTime, formatMetricValue, getInitials } from "@/lib/utils";
 import { loginSchema, registerSchema, trackerFormSchema } from "@/lib/validation";
 
 describe("validation schemas", () => {
@@ -73,5 +73,17 @@ describe("utility formatters", () => {
     expect(formatMetricValue(120, 300, "custom", "pages")).toBe("120 / 300 pages");
     expect(getInitials("Alex Morgan")).toBe("AM");
     expect(getInitials("Jordan")).toBe("JO");
+  });
+
+  it("formats timestamps in the requested IANA timezone and falls back safely", () => {
+    const iso = "2026-12-21T19:00:00Z";
+    const ist = formatDateTime(iso, "Asia/Kolkata");
+    const utc = formatDateTime(iso, "UTC");
+    expect(ist).toContain("Dec 22");
+    expect(ist).toContain("00:30");
+    expect(utc).toContain("Dec 21");
+    expect(formatDateTime("2026-12-21T00:05:00Z", "UTC")).toContain("00:05");
+    expect(formatDateTime(null)).toBe("—");
+    expect(formatDateTime(iso, "Invalid/Zone")).not.toBe("—");
   });
 });

@@ -179,7 +179,23 @@ function TasksPageInner() {
       <button
         type="button"
         aria-label={`Toggle ${t.title} complete`}
-        onClick={() => updateMut.mutate({ id: t.id, body: { status: t.status === "done" ? "todo" : "done" } })}
+        onClick={() => {
+          const prevStatus = t.status;
+          const nextStatus = prevStatus === "done" ? "todo" : "done";
+          updateMut.mutate(
+            { id: t.id, body: { status: nextStatus } },
+            {
+              onSuccess: () =>
+                toast.success(nextStatus === "done" ? `Completed "${t.title}".` : `Reopened "${t.title}".`, {
+                  action: {
+                    label: "Undo",
+                    onClick: () => updateMut.mutate({ id: t.id, body: { status: prevStatus } }),
+                  },
+                }),
+              onError: (err) => toast.error(err instanceof Error ? err.message : "Could not update task status."),
+            }
+          );
+        }}
         className={cn(
           "flex h-4 w-4 shrink-0 items-center justify-center rounded border cursor-pointer",
           t.status === "done" ? "border-[var(--success)] bg-[var(--success)] text-white" : "border-[var(--border-strong)]"
@@ -439,9 +455,15 @@ function TasksPageInner() {
           )}
         </Panel>
 
-        {/* Task Detail Side Panel */}
+        {/* Task Detail Side Panel (sticky on desktop, slide-over drawer on mobile) */}
         {activeTask ? (
-          <Panel className="hidden lg:block w-[360px] shrink-0 p-4 space-y-4 sticky top-20 max-h-[82vh] overflow-y-auto">
+          <>
+            <div
+              className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+              onClick={() => setActiveTaskId(null)}
+              aria-hidden="true"
+            />
+            <Panel className="fixed inset-x-3 bottom-16 z-50 max-h-[75vh] overflow-y-auto p-4 space-y-4 shadow-xl lg:sticky lg:inset-x-auto lg:bottom-auto lg:top-20 lg:z-auto lg:w-[360px] lg:shrink-0 lg:max-h-[82vh] lg:shadow-none">
             <div className="flex items-start justify-between gap-2">
               <Input
                 defaultValue={activeTask.title}
@@ -646,6 +668,7 @@ function TasksPageInner() {
               </Button>
             </div>
           </Panel>
+          </>
         ) : null}
       </div>
 

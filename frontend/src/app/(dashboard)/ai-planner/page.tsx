@@ -303,14 +303,28 @@ export default function AIPlannerPage() {
                 </Button>
               </div>
             ) : (
-              plan.blocks.map((b) => (
-                <div
-                  key={b.id}
-                  className={cn(
-                    "flex items-start justify-between gap-3 border-l-4 px-4 py-3 text-xs",
-                    TYPE_STYLE[b.activity_type] || "border-l-zinc-400"
-                  )}
-                >
+              plan.blocks.map((b, idx) => {
+                const prev = idx > 0 ? plan.blocks[idx - 1] : null;
+                const gapMins = prev
+                  ? Math.round((new Date(b.start_time).getTime() - new Date(prev.end_time).getTime()) / 60_000)
+                  : 0;
+                const gapLabel =
+                  gapMins >= 60
+                    ? `${Math.floor(gapMins / 60)}h ${gapMins % 60 ? `${gapMins % 60}m ` : ""}free buffer`
+                    : `${gapMins}m free buffer`;
+                return (
+                <React.Fragment key={b.id}>
+                  {gapMins >= 20 ? (
+                    <div className="px-4 py-1.5 bg-[var(--surface-subtle)]/40 text-[10px] font-mono text-[var(--text-muted)] text-center">
+                      — {gapLabel} —
+                    </div>
+                  ) : null}
+                  <div
+                    className={cn(
+                      "flex items-start justify-between gap-3 border-l-4 px-4 py-3 text-xs",
+                      TYPE_STYLE[b.activity_type] || "border-l-zinc-400"
+                    )}
+                  >
                   <div className="flex items-start gap-3 min-w-0">
                     <button
                       type="button"
@@ -371,8 +385,10 @@ export default function AIPlannerPage() {
                       {b.is_locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
                     </button>
                   </div>
-                </div>
-              ))
+                  </div>
+                </React.Fragment>
+                );
+              })
             )}
           </div>
         </Panel>

@@ -496,7 +496,7 @@ export default function SettingsPage() {
                         {s.is_current ? <Badge variant="blue">Current</Badge> : null}
                       </div>
                       <p className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
-                        IP {s.ip_address || "unknown"} · Active {formatDateTime(s.last_active_at)}
+                        IP {s.ip_address || "unknown"} · Active {formatDateTime(s.last_active_at, user.profile.timezone)}
                       </p>
                     </div>
                   </div>

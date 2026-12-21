@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 import tempfile
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from alembic import command
@@ -37,7 +37,7 @@ def test_alembic_upgrade_downgrade_0004() -> None:
 def test_habit_streak_freeze_preserves_streak(client: TestClient) -> None:
     register_user(client, email="freeze@example.com")
     csrf = get_csrf_headers(client)
-    today = date.today()
+    today = datetime.now(UTC).date()
     h = client.post(
         "/api/v1/habits",
         json={"name": "Daily Pushups", "start_date": (today - timedelta(days=5)).isoformat()},
@@ -84,7 +84,7 @@ def test_bootstrap_refine_goal_links_sse_push_and_energy(client: TestClient) -> 
     assert ra.json()["created"]["travels"] == 1
 
     # Push AI plan to calendar (idempotent!)
-    today_iso = date.today().isoformat()
+    today_iso = datetime.now(UTC).date().isoformat()
     p1 = client.post(f"/api/v1/ai/planner/{today_iso}/push-to-calendar", headers=csrf)
     assert p1.status_code == 200
     p2 = client.post(f"/api/v1/ai/planner/{today_iso}/push-to-calendar", headers=csrf)

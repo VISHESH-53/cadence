@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -27,6 +28,8 @@ from app.services.ai_planning_engine import AIPlanningEngine
 from app.services.ai_provider_service import AIProviderService
 from app.services.engagement_service import EngagementService
 from app.services.travel_routing_service import TravelRoutingService
+
+logger = logging.getLogger(__name__)
 
 _VALID_PRIORITIES = {"low", "medium", "high", "urgent"}
 _VALID_UNITS = {"percent", "count", "hours", "boolean", "custom"}
@@ -940,8 +943,8 @@ Rules:
                         ),
                     )
                     counts["travels"] += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Bootstrap travel creation failed", extra={"extra_data": {"error": type(exc).__name__}})
 
         # 8. Confirmed memories
         for m in bp["memories"]:
@@ -981,7 +984,8 @@ Rules:
                     preserve_approved=True,
                 )
                 daily_plan_id = str(plan.id)
-            except Exception:
+            except Exception as exc:
+                logger.warning("Bootstrap initial daily plan failed", extra={"extra_data": {"error": type(exc).__name__}})
                 daily_plan_id = None
 
         return {

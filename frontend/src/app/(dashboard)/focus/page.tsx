@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Label, SelectField, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader, ProgressBar } from "@/components/ui/primitives";
+import { useAuth } from "@/features/auth/auth-context";
 import { formatMinutesCompact } from "@/lib/natural-date";
 import { cn, formatDateTime } from "@/lib/utils";
 import { focusApi, projectsApi, tasksApi } from "@/services/productivity-api";
@@ -45,6 +46,7 @@ function formatClock(totalSeconds: number): string {
 }
 
 export default function FocusPage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<FocusMode>("pomodoro");
   const [customMins, setCustomMins] = useState("45");
@@ -398,7 +400,7 @@ export default function FocusPage() {
                   {s.notes ? <p className="text-[11px] text-[var(--text-secondary)]">{s.notes}</p> : null}
                 </div>
                 <div className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-                  {formatMinutesCompact(Math.round(s.actual_seconds / 60))} · {s.interruptions} int. · {formatDateTime(s.started_at)}
+                  {formatMinutesCompact(Math.round(s.actual_seconds / 60))} · {s.interruptions} int. · {formatDateTime(s.started_at, user?.profile.timezone)}
                 </div>
               </div>
             ))

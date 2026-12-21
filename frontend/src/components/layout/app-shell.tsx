@@ -28,6 +28,7 @@ import {
   Timer,
   UserCog,
   Wand2,
+  WifiOff,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -94,10 +95,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [slowStart, setSlowStart] = useState(false);
 
   useEffect(() => {
     setMounted(true);
+    setIsOffline(!navigator.onLine);
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!isLoading) {
+      setSlowStart(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowStart(true), 3500);
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
@@ -168,6 +189,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Skeleton key={i} className="h-24 w-full" />
             ))}
           </div>
+          {slowStart ? (
+            <p className="pt-2 text-xs text-[var(--text-muted)]">
+              Waking up the server after idle sleep — first load usually takes about 20 seconds...
+            </p>
+          ) : null}
         </div>
       </div>
     );
@@ -259,7 +285,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen flex bg-[var(--bg)]">
+    <div className={cn("min-h-screen flex bg-[var(--bg)]", user.preferences?.compact_mode ? "compact-ui" : "")}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:block lg:w-[236px] lg:shrink-0 border-r border-[var(--border)] bg-[var(--sidebar-bg)] sticky top-0 h-screen">
         {renderNavContent()}
@@ -464,6 +490,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        {isOffline ? (
+          <div className="flex items-center gap-2 border-b border-red-200 dark:border-red-900/60 bg-[var(--destructive-soft)] px-4 py-2 text-xs text-[var(--text)] sm:px-6" role="status" aria-live="polite">
+            <WifiOff className="h-3.5 w-3.5 shrink-0 text-[var(--destructive)]" />
+            <span>You appear to be offline. Cached views remain readable; changes require a connection.</span>
+          </div>
+        ) : null}
+
         {!user.email_verified ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 dark:border-amber-900/60 bg-[var(--warning-soft)] px-4 py-2 text-xs text-[var(--text)] sm:px-6">
             <div className="flex items-center gap-2">
@@ -485,10 +518,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         ) : null}
 
-        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 pb-20 sm:px-6 lg:px-8 lg:pb-6">
           {children}
         </main>
       </div>
+
+      {/* Mobile bottom tab bar for installed-PWA ergonomics */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="fixed bottom-0 inset-x-0 z-30 flex lg:hidden items-center justify-around border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur py-1.5 px-1"
+      >
+        {[
+          { href: "/my-day", label: "My Day", icon: Sun },
+          { href: "/tasks", label: "Tasks", icon: CheckSquare },
+          { href: "/ai-setup", label: "AI Setup", icon: Wand2 },
+          { href: "/focus", label: "Focus", icon: Timer },
+        ].map(({ href, label, icon: Icon }) => {
+          const active = pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={cn(
+                "flex flex-col items-center gap-0.5 rounded-md px-3 py-1 text-[10px] font-medium",
+                active ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileOpen(true)}
+          className="flex flex-col items-center gap-0.5 rounded-md px-3 py-1 text-[10px] font-medium text-[var(--text-muted)] cursor-pointer"
+        >
+          <Menu className="h-4 w-4" />
+          <span>More</span>
+        </button>
+      </nav>
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

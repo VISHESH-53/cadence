@@ -13,10 +13,28 @@ export function formatShortDate(value: string | null | undefined): string {
   return isValid(d) ? format(d, "MMM d, yyyy") : "—";
 }
 
-export function formatDateTime(value: string | null | undefined): string {
+export function formatDateTime(value: string | null | undefined, timeZone?: string): string {
   if (!value) return "—";
   const d = parseISO(value);
-  return isValid(d) ? format(d, "MMM d, yyyy · HH:mm") : "—";
+  if (!isValid(d)) return "—";
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(d);
+      const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+      return `${get("month")} ${get("day")}, ${get("year")} · ${get("hour")}:${get("minute")}`;
+    } catch {
+      // fallback to local format below if invalid IANA timezone
+    }
+  }
+  return format(d, "MMM d, yyyy · HH:mm");
 }
 
 export function formatRelative(value: string | null | undefined): string {

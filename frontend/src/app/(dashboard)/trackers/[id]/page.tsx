@@ -27,6 +27,7 @@ import { ConfirmDialog, ErrorPanel } from "@/components/shared/states";
 import { Badge, PriorityBadge, StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader, ProgressBar, Skeleton } from "@/components/ui/primitives";
+import { useAuth } from "@/features/auth/auth-context";
 import { LogProgressDialog } from "@/features/trackers/progress-dialog";
 import { TrackerFormDialog } from "@/features/trackers/tracker-form-dialog";
 import {
@@ -39,6 +40,7 @@ import {
 import { trackersApi } from "@/services/api";
 
 export default function TrackerDetailPage() {
+  const { user } = useAuth();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -391,7 +393,7 @@ export default function TrackerDetailPage() {
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                    {formatDateTime(entry.logged_at)}
+                    {formatDateTime(entry.logged_at, user?.profile.timezone)}
                   </span>
                   <Button
                     variant="ghost"

@@ -9,10 +9,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/input";
 import { Panel, Skeleton } from "@/components/ui/primitives";
+import { useAuth } from "@/features/auth/auth-context";
 import { formatDateTime, formatRelative } from "@/lib/utils";
 import { insightsApi } from "@/services/api";
 
 export default function ActivityPage() {
+  const { user } = useAuth();
   const [page, setPage] = useState(1);
   const [action, setAction] = useState("");
 
@@ -97,7 +99,7 @@ export default function ActivityPage() {
                     {formatRelative(item.created_at)}
                   </p>
                   <p className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
-                    {formatDateTime(item.created_at)}
+                    {formatDateTime(item.created_at, user?.profile.timezone)}
                   </p>
                 </div>
               </div>

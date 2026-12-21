@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from alembic import command
 from alembic.config import Config
@@ -72,7 +72,7 @@ def test_full_tracker_lifecycle_progress_and_analytics(client: TestClient, test_
             "mode": "increment",
             "value": 3,
             "note": "Completed webhook signature verification",
-            "entry_date": date.today().isoformat(),
+            "entry_date": datetime.now(UTC).date().isoformat(),
         },
         headers=headers,
     )

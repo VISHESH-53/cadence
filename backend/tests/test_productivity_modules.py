@@ -163,7 +163,7 @@ def test_habits_schedule_streaks_and_schedule_change_preserves_history(client: T
     register_user(client, email="habits@example.com")
     h = get_csrf_headers(client)
 
-    today = date.today()
+    today = datetime.now(UTC).date()
     start = (today - timedelta(days=10)).isoformat()
     habit = client.post(
         "/api/v1/habits",

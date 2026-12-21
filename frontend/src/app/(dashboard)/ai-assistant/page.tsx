@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, MessageSquarePlus, Send, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { Check, Copy, Loader2, MessageSquarePlus, Send, Sparkles, Trash2, Wand2 } from "lucide-react";
 import Link from "next/link";
 import React, { useState } from "react";
 import { toast } from "sonner";
@@ -228,13 +228,30 @@ export default function AIAssistantPage() {
                 <div
                   key={m.id}
                   className={cn(
-                    "max-w-[85%] whitespace-pre-wrap rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed",
+                    "group relative max-w-[85%] whitespace-pre-wrap rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed",
                     m.role === "assistant"
                       ? "bg-[var(--surface-subtle)] border-[var(--border)] text-[var(--text)]"
                       : "ml-auto bg-[var(--accent)] border-[var(--accent)] text-white"
                   )}
                 >
-                  {renderFormattedText(m.content)}
+                  <div>{renderFormattedText(m.content)}</div>
+                  {m.role === "assistant" ? (
+                    <div className="mt-1.5 flex justify-end opacity-75 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+                      <button
+                        type="button"
+                        aria-label="Copy assistant reply"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(m.content).then(
+                            () => toast.success("Copied reply."),
+                            () => toast.error("Could not copy.")
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ))
             )}

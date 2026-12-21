@@ -33,6 +33,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
           {children}
           <Toaster
             position="bottom-right"
+            visibleToasts={2}
+            closeButton
+            duration={3500}
             toastOptions={{
               style: {
                 background: "var(--surface)",
