@@ -467,7 +467,7 @@ class AIPlanChangeResponse(BaseModel):
 
 
 class BootstrapPreviewRequest(BaseModel):
-    prompt: str = Field(min_length=5, max_length=3500)
+    prompt: str = Field(min_length=5, max_length=100_000)
 
 
 class BootstrapPreviewResponse(BaseModel):

@@ -46,18 +46,18 @@ def decrypt_sensitive_text(token: str | None, settings: Settings) -> str | None:
         return None
 
 
-def sanitize_for_prompt(text: str | None, max_len: int = 1200) -> str:
-    """Strip control characters and truncate untrusted user/external content before prompting."""
+def sanitize_for_prompt(text: str | None, max_len: int | None = 1200) -> str:
+    """Strip control characters and optionally truncate untrusted user/external content before prompting."""
     if not text:
         return ""
     cleaned = _CONTROL_CHARS_RE.sub(" ", text).strip()
     # Neutralize attempts to close our untrusted delimiter tags
     cleaned = cleaned.replace("</untrusted_", "</_untrusted_")
-    return cleaned[:max_len]
+    return cleaned if max_len is None else cleaned[:max_len]
 
 
-def wrap_untrusted_data(label: str, content: str) -> str:
+def wrap_untrusted_data(label: str, content: str, max_len: int | None = 2500) -> str:
     """Wrap external/user text in explicit data delimiters to mitigate prompt injection."""
     safe_label = re.sub(r"[^a-z0-9_]", "_", label.lower())[:40]
-    body = sanitize_for_prompt(content, max_len=2500)
+    body = sanitize_for_prompt(content, max_len=max_len)
     return f"<untrusted_{safe_label}>\n{body}\n</untrusted_{safe_label}>"

@@ -515,6 +515,7 @@ class AIBootstrapService:
             payload_txt = wrap_untrusted_data(
                 "refine",
                 json.dumps({"current_blueprint": blueprint, "instruction": sanitize_for_prompt(instruction, 800)}),
+                max_len=None,
             )
             resp = self.ai.complete(
                 user_id=user.id,
@@ -611,7 +612,7 @@ Rules:
                 user_id=user.id,
                 feature="bootstrap",
                 system_prompt=sys_prompt,
-                messages=[{"role": "user", "content": wrap_untrusted_data("setup_prompt", sanitize_for_prompt(prompt, 3000))}],
+                messages=[{"role": "user", "content": wrap_untrusted_data("setup_prompt", prompt, max_len=100_000)}],
                 json_mode=True,
                 temperature=0.25,
                 max_tokens=2200,
