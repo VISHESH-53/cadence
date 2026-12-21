@@ -1,0 +1,124 @@
+# Render Blueprint — Cadence Backend API + PostgreSQL + Key Value (Redis-compatible)
+# Deploy via: https://dashboard.render.com -> New -> Blueprint -> Connect your GitHub repo.
+#
+# Note: Free plan covers API + Postgres + Key Value (no free background workers).
+# To enable scheduled Celery reminders/briefings in production, upgrade/uncomment
+# the optional worker & beat services below (paid starter plan).
+
+databases:
+  - name: cadence-db
+    databaseName: cadence
+    user: cadence
+    plan: free
+    region: oregon
+    ipAllowList: []
+
+services:
+  - type: keyvalue
+    name: cadence-redis
+    plan: free
+    region: oregon
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru
+
+  - type: web
+    name: cadence-api
+    runtime: docker
+    plan: free
+    region: oregon
+    rootDir: .
+    dockerfilePath: ./infrastructure/docker/backend.Dockerfile
+    dockerContext: ./backend
+    dockerCommand: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1 --proxy-headers"
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: ENABLE_DOCS
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: PORT
+        value: "10000"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: cadence-db
+          property: connectionString
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: cadence-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: cadence-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: cadence-redis
+          property: connectionString
+      # Update these with your real Vercel URL after deploying the frontend:
+      - key: FRONTEND_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Optional integrations (add later in Render Dashboard -> Environment):
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: SMTP_FROM_NAME
+        value: Cadence
+      - key: AI_PROVIDER
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+
+# Optional Celery Worker & Beat (requires Render Starter or higher plan):
+#  - type: worker
+#    name: cadence-worker
+#    runtime: docker
+#    plan: starter
+#    region: oregon
+#    rootDir: backend
+#    dockerfilePath: ../infrastructure/docker/backend.Dockerfile
+#    dockerCommand: celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=2
+#    envVars: ... (copy env vars from cadence-api)
+#
+#  - type: worker
+#    name: cadence-beat
+#    runtime: docker
+#    plan: starter
+#    region: oregon
+#    rootDir: backend
+#    dockerfilePath: ../infrastructure/docker/backend.Dockerfile
+#    dockerCommand: celery -A app.workers.celery_app.celery_app beat --loglevel=info
+#    envVars: ... (copy env vars from cadence-api)

@@ -1,0 +1,473 @@
+"""REST API routes for AI LifeOS: onboarding, memory, assistant, planner, travel, and reviews."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, verify_csrf
+from app.core.database import get_db
+from app.core.exceptions import NotFoundError
+from app.core.timezone_utils import user_today
+from app.models.ai_lifeos import AIPlanChange
+from app.models.user import User
+from app.schemas.ai_lifeos import (
+    AIChatRequest,
+    AIChatResponse,
+    AIConversationDetailResponse,
+    AIConversationSummaryResponse,
+    AIDailyPlanResponse,
+    AIMemoryCreateRequest,
+    AIMemoryResponse,
+    AIMemoryUpdateRequest,
+    AIPlanChangeResponse,
+    AIProfileResponse,
+    AIProfileUpdateRequest,
+    AIReviewResponse,
+    AIStatusResponse,
+    AIUsageSummaryResponse,
+    DailyReviewRequest,
+    ExecuteActionRequest,
+    ExecuteActionResponse,
+    GeneratePlanRequest,
+    OnboardingCompleteRequest,
+    OnboardingMessageRequest,
+    OnboardingMessageResponse,
+    OnboardingStartResponse,
+    RescheduleRequest,
+    SavedLocationCreateRequest,
+    SavedLocationResponse,
+    SavedLocationUpdateRequest,
+    TravelParseRequest,
+    TravelParseResponse,
+    TravelPlanCreateRequest,
+    TravelPlanResponse,
+    TravelPlanUpdateRequest,
+    UpdatePlanRequest,
+    WeeklyReviewRequest,
+)
+from app.schemas.common import MessageResponse
+from app.services.ai_assistant_service import AIAssistantService
+from app.services.ai_lifeos_service import AILifeOSService
+from app.services.travel_routing_service import TravelRoutingService
+
+router = APIRouter(prefix="/ai", tags=["AI LifeOS"])
+
+
+# --- Status, Usage, Export, Privacy ---
+@router.get("/status", response_model=AIStatusResponse)
+def get_ai_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AILifeOSService(db).get_status(user)
+
+
+@router.get("/usage", response_model=AIUsageSummaryResponse)
+def get_ai_usage(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AILifeOSService(db).get_usage_summary(user)
+
+
+@router.get("/export")
+def export_ai_context(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return AILifeOSService(db).export_context(user)
+
+
+# --- Onboarding ---
+@router.post("/onboarding/start", response_model=OnboardingStartResponse, dependencies=[Depends(verify_csrf)])
+def start_onboarding(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AILifeOSService(db).start_onboarding(user)
+
+
+@router.post("/onboarding/message", response_model=OnboardingMessageResponse, dependencies=[Depends(verify_csrf)])
+def onboarding_message(
+    payload: OnboardingMessageRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).process_onboarding_message(
+        user,
+        conversation_id=payload.conversation_id,
+        message=payload.message,
+        skip=payload.skip,
+        structured_data=payload.structured_data,
+    )
+
+
+@router.post("/onboarding/complete", response_model=AIProfileResponse, dependencies=[Depends(verify_csrf)])
+def complete_onboarding(
+    payload: OnboardingCompleteRequest = OnboardingCompleteRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).complete_onboarding(user, sync_existing_data=payload.sync_existing_data)
+
+
+# --- Profile & Memory ---
+@router.get("/profile", response_model=AIProfileResponse)
+def get_ai_profile(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AILifeOSService(db).get_profile_response(user)
+
+
+@router.patch("/profile", response_model=AIProfileResponse, dependencies=[Depends(verify_csrf)])
+def update_ai_profile(
+    payload: AIProfileUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).update_profile(user, payload)
+
+
+@router.get("/memories", response_model=list[AIMemoryResponse])
+def list_memories(
+    category: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).list_memories(user, category=category)
+
+
+@router.post("/memories", response_model=AIMemoryResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_csrf)])
+def create_memory(
+    payload: AIMemoryCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).create_memory(user, payload)
+
+
+@router.patch("/memories/{memory_id}", response_model=AIMemoryResponse, dependencies=[Depends(verify_csrf)])
+def update_memory(
+    memory_id: UUID,
+    payload: AIMemoryUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).update_memory(user, memory_id, payload)
+
+
+@router.delete("/memories/{memory_id}", response_model=MessageResponse, dependencies=[Depends(verify_csrf)])
+def delete_memory(
+    memory_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    AILifeOSService(db).delete_memory(user, memory_id)
+    return MessageResponse(message="Memory deleted.")
+
+
+@router.post("/memories/reset", response_model=MessageResponse, dependencies=[Depends(verify_csrf)])
+def reset_memories(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    res = AILifeOSService(db).reset_ai_memory(user)
+    return MessageResponse(message=f"Reset AI profile and removed {res['memories_deleted']} memory item(s).")
+
+
+# --- Saved Locations (Encrypted Addresses) ---
+@router.get("/locations", response_model=list[SavedLocationResponse])
+def list_locations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AILifeOSService(db).list_locations(user)
+
+
+@router.post("/locations", response_model=SavedLocationResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_csrf)])
+def create_location(
+    payload: SavedLocationCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).create_location(user, payload)
+
+
+@router.patch("/locations/{location_id}", response_model=SavedLocationResponse, dependencies=[Depends(verify_csrf)])
+def update_location(
+    location_id: UUID,
+    payload: SavedLocationUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).update_location(user, location_id, payload)
+
+
+@router.delete("/locations/{location_id}", response_model=MessageResponse, dependencies=[Depends(verify_csrf)])
+def delete_location(
+    location_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    AILifeOSService(db).delete_location(user, location_id)
+    return MessageResponse(message="Saved location deleted.")
+
+
+# --- Conversational Assistant & Approved Actions ---
+@router.post("/chat", response_model=AIChatResponse, dependencies=[Depends(verify_csrf)])
+def chat(
+    payload: AIChatRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AIAssistantService(db).chat(
+        user,
+        message=payload.message,
+        conversation_id=payload.conversation_id,
+    )
+
+
+@router.post("/actions/execute", response_model=ExecuteActionResponse, dependencies=[Depends(verify_csrf)])
+def execute_action(
+    payload: ExecuteActionRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AIAssistantService(db).execute_action(user, payload)
+
+
+@router.get("/conversations", response_model=list[AIConversationSummaryResponse])
+def list_conversations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AIAssistantService(db).list_conversations(user)
+
+
+@router.get("/conversations/{conversation_id}", response_model=AIConversationDetailResponse)
+def get_conversation(
+    conversation_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AIAssistantService(db).get_conversation(user, conversation_id)
+
+
+@router.delete("/conversations/{conversation_id}", response_model=MessageResponse, dependencies=[Depends(verify_csrf)])
+def delete_conversation(
+    conversation_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    AIAssistantService(db).delete_conversation(user, conversation_id)
+    return MessageResponse(message="Conversation deleted.")
+
+
+# --- Daily Planning & Schedule Adaptation ---
+@router.post("/planner/generate", response_model=AIDailyPlanResponse, dependencies=[Depends(verify_csrf)])
+def generate_plan(
+    payload: GeneratePlanRequest = GeneratePlanRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    svc = AILifeOSService(db)
+    svc.ensure_ai_enabled(user.id)
+    plan = svc.planner.generate_plan(
+        user,
+        payload.plan_date,
+        note=payload.note,
+        energy_level=payload.energy_level,
+        reason=payload.note or "Generated daily schedule",
+    )
+    return svc.serialize_plan(user, plan)
+
+
+@router.get("/planner/today", response_model=AIDailyPlanResponse | None)
+def get_today_plan(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    svc = AILifeOSService(db)
+    tz_name = user.profile.timezone if user.profile else "UTC"
+    plan = svc.planner.get_plan_for_date(user, user_today(tz_name))
+    return svc.serialize_plan(user, plan) if plan else None
+
+
+@router.get("/planner/changes", response_model=list[AIPlanChangeResponse])
+def get_plan_changes(
+    limit: int = Query(default=20, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return list(
+        db.execute(
+            select(AIPlanChange)
+            .where(AIPlanChange.user_id == user.id)
+            .order_by(AIPlanChange.created_at.desc())
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+
+
+@router.post("/planner/reschedule", response_model=AIDailyPlanResponse, dependencies=[Depends(verify_csrf)])
+def reschedule_plan(
+    payload: RescheduleRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    svc = AILifeOSService(db)
+    svc.ensure_ai_enabled(user.id)
+    reason_lower = payload.reason.lower()
+    wake_delay = payload.wake_delay_minutes or 0
+    if not wake_delay and "late" in reason_lower and "wake" in reason_lower:
+        wake_delay = 120
+    energy = payload.energy_level or ("low" if any(w in reason_lower for w in ("tired", "exhausted", "sick", "hectic")) else "normal")
+    skips = list(payload.skip_keywords)
+    if ("skip" in reason_lower or "not go" in reason_lower or "cancel" in reason_lower):
+        for kw in ("gym", "exercise", "class", "college", "meeting"):
+            if kw in reason_lower and kw not in skips:
+                skips.append(kw)
+    plan = svc.planner.generate_plan(
+        user,
+        payload.plan_date,
+        note=payload.reason,
+        energy_level=energy,
+        wake_delay_minutes=wake_delay,
+        skip_keywords=skips,
+        urgent_task_title=payload.urgent_task_title,
+        urgent_duration_minutes=payload.urgent_duration_minutes,
+        reason=payload.reason,
+    )
+    return svc.serialize_plan(user, plan)
+
+
+@router.post("/planner/recalculate", response_model=AIDailyPlanResponse, dependencies=[Depends(verify_csrf)])
+def recalculate_plan(
+    payload: GeneratePlanRequest = GeneratePlanRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    svc = AILifeOSService(db)
+    svc.ensure_ai_enabled(user.id)
+    plan = svc.planner.generate_plan(
+        user,
+        payload.plan_date,
+        note=payload.note,
+        energy_level=payload.energy_level,
+        reason="Recalculated around latest tasks, calendar events, and travel plans",
+    )
+    return svc.serialize_plan(user, plan)
+
+
+@router.get("/planner/{plan_date}", response_model=AIDailyPlanResponse)
+def get_plan_by_date(
+    plan_date: date,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    svc = AILifeOSService(db)
+    plan = svc.planner.get_plan_for_date(user, plan_date)
+    if plan is None:
+        raise NotFoundError("No daily plan exists for this date.", code="ai_plan_not_found")
+    return svc.serialize_plan(user, plan)
+
+
+@router.patch("/planner/{plan_date}", response_model=AIDailyPlanResponse, dependencies=[Depends(verify_csrf)])
+def update_plan_by_date(
+    plan_date: date,
+    payload: UpdatePlanRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).update_plan_blocks(user, plan_date, payload)
+
+
+@router.post("/planner/{plan_date}/approve", response_model=AIDailyPlanResponse, dependencies=[Depends(verify_csrf)])
+def approve_plan(
+    plan_date: date,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    svc = AILifeOSService(db)
+    plan = svc.planner.approve_plan(user, plan_date)
+    return svc.serialize_plan(user, plan)
+
+
+@router.post("/planner/{plan_date}/regenerate", response_model=AIDailyPlanResponse, dependencies=[Depends(verify_csrf)])
+def regenerate_plan(
+    plan_date: date,
+    payload: GeneratePlanRequest = GeneratePlanRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    svc = AILifeOSService(db)
+    svc.ensure_ai_enabled(user.id)
+    plan = svc.planner.generate_plan(
+        user,
+        plan_date,
+        note=payload.note,
+        energy_level=payload.energy_level,
+        reason=payload.note or "User requested plan regeneration",
+    )
+    return svc.serialize_plan(user, plan)
+
+
+# --- Briefings & Reviews ---
+@router.get("/briefing/today")
+def get_today_briefing(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return AILifeOSService(db).get_today_briefing(user)
+
+
+@router.post("/reviews/daily", response_model=AIReviewResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_csrf)])
+def create_daily_review(
+    payload: DailyReviewRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).create_daily_review(user, payload)
+
+
+@router.post("/reviews/weekly", response_model=AIReviewResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_csrf)])
+def create_weekly_review(
+    payload: WeeklyReviewRequest = WeeklyReviewRequest(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).create_weekly_plan_or_review(user, payload)
+
+
+@router.get("/reviews/history")
+def get_reviews_history(
+    review_type: str | None = None,
+    limit: int = Query(default=25, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return AILifeOSService(db).get_reviews_history(user, review_type=review_type, limit=limit)
+
+
+# --- Travel Plans ---
+@router.post("/travel/parse", response_model=TravelParseResponse, dependencies=[Depends(verify_csrf)])
+def parse_travel(
+    payload: TravelParseRequest,
+    user: User = Depends(get_current_user),
+):
+    tz_name = user.profile.timezone if user.profile else "UTC"
+    parsed = TravelRoutingService().parse_travel_text(payload.text, user_today(tz_name))
+    return TravelParseResponse(**parsed)
+
+
+@router.get("/travel", response_model=list[TravelPlanResponse])
+def list_travel_plans(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return AILifeOSService(db).list_travel_plans(user)
+
+
+@router.post("/travel", response_model=TravelPlanResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_csrf)])
+def create_travel_plan(
+    payload: TravelPlanCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).create_travel_plan(user, payload)
+
+
+@router.patch("/travel/{travel_id}", response_model=TravelPlanResponse, dependencies=[Depends(verify_csrf)])
+def update_travel_plan(
+    travel_id: UUID,
+    payload: TravelPlanUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return AILifeOSService(db).update_travel_plan(user, travel_id, payload)
+
+
+@router.delete("/travel/{travel_id}", response_model=MessageResponse, dependencies=[Depends(verify_csrf)])
+def delete_travel_plan(
+    travel_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    AILifeOSService(db).delete_travel_plan(user, travel_id)
+    return MessageResponse(message="Travel plan deleted.")

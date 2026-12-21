@@ -1,0 +1,310 @@
+"""Tests for AI LifeOS: migration, encryption, onboarding, memory, planner, travel, assistant, reviews, IDOR."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.core.encryption import decrypt_sensitive_text, encrypt_sensitive_text
+from app.models.ai_lifeos import UserSavedLocation
+from app.workers.tasks import run_ai_lifeos_automation_scan
+from tests.conftest import get_csrf_headers, register_user
+
+
+def test_alembic_upgrade_downgrade_0003() -> None:
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", f"sqlite:///{Path(path).as_posix()}")
+        command.upgrade(cfg, "head")
+        command.downgrade(cfg, "20261219_0002")
+        command.upgrade(cfg, "head")
+    finally:
+        for suf in ("", "-wal", "-shm"):
+            try:
+                Path(f"{path}{suf}").unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def test_location_encryption_roundtrip() -> None:
+    s = Settings(secret_key="a-very-strong-test-secret-key-for-encryption-123456")
+    ct = encrypt_sensitive_text("221B Baker Street, Suite 4", s)
+    assert ct is not None
+    assert "Baker Street" not in ct
+    assert decrypt_sensitive_text(ct, s) == "221B Baker Street, Suite 4"
+    assert decrypt_sensitive_text(ct + "tampered", s) is None
+
+
+def test_ai_onboarding_memory_and_encrypted_locations(client: TestClient) -> None:
+    register_user(client, email="lifeos1@example.com")
+    csrf = get_csrf_headers(client)
+
+    # 1. Start onboarding
+    r = client.post("/api/v1/ai/onboarding/start", headers=csrf)
+    assert r.status_code == 200
+    st = r.json()
+    assert st["step"] == 0
+    assert st["ai_mode"] == "deterministic"
+    conv_id = st["conversation_id"]
+
+    # 2. Answer step 0 (profile)
+    r = client.post(
+        "/api/v1/ai/onboarding/message",
+        json={"conversation_id": conv_id, "message": "I am a CS student in Bengaluru, prefer concise style."},
+        headers=csrf,
+    )
+    assert r.status_code == 200
+    assert r.json()["step"] == 1
+    assert len(r.json()["saved_memories"]) >= 1
+
+    # 3. Answer step 1 (ambitions) & step 2 (routine)
+    r = client.post(
+        "/api/v1/ai/onboarding/message",
+        json={"conversation_id": conv_id, "message": "Master DSA and build ML projects in the next 3 months."},
+        headers=csrf,
+    )
+    assert r.status_code == 200
+    r = client.post(
+        "/api/v1/ai/onboarding/message",
+        json={
+            "conversation_id": conv_id,
+            "message": "Wake at 7am, college 08:00-16:00, commute 45 min, gym at 19:00, sleep at 22:30.",
+        },
+        headers=csrf,
+    )
+    assert r.status_code == 200
+    routine = r.json()["profile_snapshot"]["routine"]
+    assert routine["work_hours"] == "08:00-16:00"
+    assert routine["commute_minutes"] == 45
+
+    # Skip remaining optional steps & complete onboarding
+    for _ in range(3):
+        r = client.post(
+            "/api/v1/ai/onboarding/message",
+            json={"conversation_id": conv_id, "skip": True},
+            headers=csrf,
+        )
+        assert r.status_code == 200
+    assert r.json()["done"] is True
+
+    # Create a real goal & habit so sync_existing_data picks them up
+    assert client.post("/api/v1/goals", json={"title": "Ace Algorithms", "target_value": 100}, headers=csrf).status_code == 201
+    assert client.post("/api/v1/habits", json={"name": "Morning Run"}, headers=csrf).status_code == 201
+
+    r = client.post("/api/v1/ai/onboarding/complete", json={"sync_existing_data": True}, headers=csrf)
+    assert r.status_code == 200
+    prof = r.json()
+    assert prof["onboarding_completed"] is True
+    assert any(m["source"] == "app_sync" for m in prof["memories"])
+
+    # Manual memory CRUD + export
+    r_mem = client.post(
+        "/api/v1/ai/memories",
+        json={"category": "productivity_preference", "memory_key": "study_slot", "memory_value": "Morning deep focus"},
+        headers=csrf,
+    )
+    assert r_mem.status_code == 201
+    mem_id = r_mem.json()["id"]
+    assert client.patch(f"/api/v1/ai/memories/{mem_id}", json={"memory_value": "Early morning focus"}, headers=csrf).status_code == 200
+    exp = client.get("/api/v1/ai/export")
+    assert exp.status_code == 200
+    assert "Early morning focus" in str(exp.json())
+    assert client.delete(f"/api/v1/ai/memories/{mem_id}", headers=csrf).status_code == 200
+
+    # Encrypted saved location: verify ciphertext in DB, plaintext only for owner API
+    r_loc = client.post(
+        "/api/v1/ai/locations",
+        json={
+            "label": "Home",
+            "location_type": "home",
+            "city": "Bengaluru",
+            "address": "42 Private Lane, Apt 9B",
+            "default_commute_minutes": 30,
+            "preferred_mode": "transit",
+        },
+        headers=csrf,
+    )
+    assert r_loc.status_code == 201
+    assert r_loc.json()["has_encrypted_address"] is True
+    assert r_loc.json()["address"] == "42 Private Lane, Apt 9B"
+
+    from app.core.database import get_session_factory
+    with get_session_factory()() as db:
+        row = db.query(UserSavedLocation).first()
+        assert row is not None and row.encrypted_address is not None
+        assert "Private Lane" not in row.encrypted_address
+
+    # Reset AI memory clears profile & memories
+    r_reset = client.post("/api/v1/ai/memories/reset", headers=csrf)
+    assert r_reset.status_code == 200
+    assert client.get("/api/v1/ai/memories").json() == []
+
+
+def test_travel_planner_reschedule_assistant_and_reviews(client: TestClient) -> None:
+    register_user(client, email="planner1@example.com")
+    csrf = get_csrf_headers(client)
+
+    # Seed task, fixed calendar event, and travel plan
+    tomorrow = date.today() + timedelta(days=1)
+    assert client.post(
+        "/api/v1/tasks",
+        json={
+            "title": "Finish ML Assignment",
+            "priority": "urgent",
+            "estimated_minutes": 60,
+            "due_at": datetime.combine(tomorrow, datetime.min.time(), tzinfo=UTC).isoformat(),
+        },
+        headers=csrf,
+    ).status_code == 201
+    ev_start = datetime.combine(tomorrow, datetime.min.time(), tzinfo=UTC).replace(hour=10)
+    assert client.post(
+        "/api/v1/calendar/events",
+        json={
+            "title": "Team Standup",
+            "start_at": ev_start.isoformat(),
+            "end_at": (ev_start + timedelta(minutes=60)).isoformat(),
+        },
+        headers=csrf,
+    ).status_code == 201
+
+    # Travel parse honestly reports unconfigured routing & missing duration
+    rp = client.post(
+        "/api/v1/ai/travel/parse",
+        json={"text": "I'm travelling to Bhopal tomorrow by train morning"},
+        headers=csrf,
+    )
+    assert rp.status_code == 200
+    assert rp.json()["destination"] == "Bhopal"
+    assert rp.json()["transport_mode"] == "train"
+    assert rp.json()["route_duration_minutes"] is None
+    assert rp.json()["duration_source"] == "estimate_unknown"
+
+    # Travel plan overlapping standup reports conflict!
+    rt = client.post(
+        "/api/v1/ai/travel",
+        json={
+            "title": "Trip to Bhopal",
+            "destination": "Bhopal",
+            "departure_time": (ev_start - timedelta(minutes=30)).isoformat(),
+            "transport_mode": "train",
+        },
+        headers=csrf,
+    )
+    assert rt.status_code == 201
+    assert rt.json()["duration_source"] == "estimate_unknown"
+    assert any(c["title"] == "Team Standup" for c in rt.json()["conflicts"])
+
+    # Generate daily plan -> validates schedule & honors fixed events/travel
+    rg = client.post("/api/v1/ai/planner/generate", json={"plan_date": tomorrow.isoformat()}, headers=csrf)
+    assert rg.status_code == 200
+    plan = rg.json()
+    assert plan["status"] == "proposed"
+    assert len(plan["blocks"]) >= 3
+    assert any(b["activity_type"] == "travel" for b in plan["blocks"])
+    assert any(w["code"] == "travel_duration_unknown" for w in plan["validation_warnings"])
+
+    # Lock a block, then regenerate via reschedule ("woke up 2 hours late") -> produces diff & keeps locked block!
+    first_block = plan["blocks"][0]
+    ru = client.patch(
+        f"/api/v1/ai/planner/{tomorrow.isoformat()}",
+        json={"blocks": [{"id": first_block["id"], "is_locked": True}]},
+        headers=csrf,
+    )
+    assert ru.status_code == 200
+    rr = client.post(
+        "/api/v1/ai/planner/reschedule",
+        json={"plan_date": tomorrow.isoformat(), "reason": "I woke up two hours late and feel tired"},
+        headers=csrf,
+    )
+    assert rr.status_code == 200
+    assert rr.json()["latest_diff"] is not None
+
+    # Approve plan
+    ra = client.post(f"/api/v1/ai/planner/{tomorrow.isoformat()}/approve", headers=csrf)
+    assert ra.status_code == 200
+    assert ra.json()["status"] == "approved"
+
+    # Assistant chat: preference detection proposes save_memory (never silent write!)
+    rc = client.post("/api/v1/ai/chat", json={"message": "I prefer studying in the morning"}, headers=csrf)
+    assert rc.status_code == 200
+    assert len(rc.json()["proposed_actions"]) == 1
+    act = rc.json()["proposed_actions"][0]
+    assert act["action_type"] == "save_memory"
+    assert client.get("/api/v1/ai/memories").json() == []  # not written until approved!
+    rx = client.post(
+        "/api/v1/ai/actions/execute",
+        json={"action_type": act["action_type"], "payload": act["payload"]},
+        headers=csrf,
+    )
+    assert rx.status_code == 200
+    assert len(client.get("/api/v1/ai/memories").json()) == 1
+
+    # Daily & Weekly reviews
+    assert client.get("/api/v1/ai/briefing/today").status_code == 200
+    dr = client.post(
+        "/api/v1/ai/reviews/daily",
+        json={"accomplished": "Built LifeOS", "energy_rating": 4, "tomorrow_adjustment": "Keep mornings light"},
+        headers=csrf,
+    )
+    assert dr.status_code == 201
+    wr = client.post("/api/v1/ai/reviews/weekly", json={"mode": "plan"}, headers=csrf)
+    assert wr.status_code == 201
+    assert len(client.get("/api/v1/ai/reviews/history").json()) >= 2
+
+    # Privacy disable AI blocks generation/chat
+    assert client.patch("/api/v1/ai/profile", json={"ai_enabled": False}, headers=csrf).status_code == 200
+    assert client.post("/api/v1/ai/chat", json={"message": "Plan my day"}, headers=csrf).status_code == 400
+
+
+def test_cross_user_isolation_and_automation_idempotency(client: TestClient, test_settings: Settings) -> None:
+    register_user(client, email="owner_ai@example.com")
+    csrf1 = get_csrf_headers(client)
+    mem = client.post(
+        "/api/v1/ai/memories",
+        json={"category": "long_term_goal", "memory_key": "secret_goal", "memory_value": "Owner only"},
+        headers=csrf1,
+    ).json()
+    loc = client.post(
+        "/api/v1/ai/locations",
+        json={"label": "Home", "location_type": "home", "address": "Owner Secret St"},
+        headers=csrf1,
+    ).json()
+    tr = client.post(
+        "/api/v1/ai/travel",
+        json={"title": "Secret Trip", "destination": "Goa", "departure_time": (datetime.now(UTC) + timedelta(days=2)).isoformat()},
+        headers=csrf1,
+    ).json()
+    conv = client.post("/api/v1/ai/chat", json={"message": "What should I focus on?"}, headers=csrf1).json()
+    # Enable automation for owner at current UTC hour
+    cur_hh = datetime.now(UTC).strftime("%H:00")
+    assert client.patch(
+        "/api/v1/ai/profile",
+        json={"auto_morning_briefing": True, "morning_briefing_time": cur_hh, "auto_evening_review": True, "evening_review_time": cur_hh},
+        headers=csrf1,
+    ).status_code == 200
+
+    # Automation is idempotent across duplicate runs
+    c1 = run_ai_lifeos_automation_scan(test_settings)
+    c2 = run_ai_lifeos_automation_scan(test_settings)
+    assert c1["briefings"] == 1 and c1["evening_prompts"] == 1
+    assert c2["briefings"] == 0 and c2["evening_prompts"] == 0
+
+    # Second user CANNOT access, update, or delete owner's AI resources
+    client.cookies.clear()
+    register_user(client, email="other_ai@example.com")
+    csrf2 = get_csrf_headers(client)
+    assert client.get("/api/v1/ai/memories").json() == []
+    assert client.delete(f"/api/v1/ai/memories/{mem['id']}", headers=csrf2).status_code == 404
+    assert client.delete(f"/api/v1/ai/locations/{loc['id']}", headers=csrf2).status_code == 404
+    assert client.delete(f"/api/v1/ai/travel/{tr['id']}", headers=csrf2).status_code == 404
+    assert client.get(f"/api/v1/ai/conversations/{conv['conversation_id']}").status_code == 404
+    assert client.delete(f"/api/v1/ai/conversations/{conv['conversation_id']}", headers=csrf2).status_code == 404

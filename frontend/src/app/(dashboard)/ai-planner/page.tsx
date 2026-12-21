@@ -1,0 +1,458 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Lock,
+  Moon,
+  Plane,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Unlock,
+} from "lucide-react";
+import Link from "next/link";
+import React, { useState } from "react";
+import { toast } from "sonner";
+import { PageHeader } from "@/components/shared/states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input, Label, SelectField, Textarea } from "@/components/ui/input";
+import { Panel, PanelHeader } from "@/components/ui/primitives";
+import { AIStatusBanner } from "@/features/ai/ai-status-banner";
+import { cn } from "@/lib/utils";
+import { aiApi } from "@/services/ai-api";
+import type { TransportMode } from "@/types/ai-lifeos";
+
+const TYPE_STYLE: Record<string, string> = {
+  fixed_event: "border-l-blue-600 bg-blue-50/40 dark:bg-blue-950/20",
+  travel: "border-l-cyan-600 bg-cyan-50/50 dark:bg-cyan-950/20",
+  deep_work: "border-l-violet-600 bg-violet-50/40 dark:bg-violet-950/20",
+  task: "border-l-amber-500 bg-amber-50/40 dark:bg-amber-950/20",
+  habit: "border-l-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/20",
+  goal: "border-l-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/20",
+  routine: "border-l-zinc-400 bg-[var(--surface-subtle)]",
+  meal: "border-l-zinc-300 bg-[var(--surface-subtle)]",
+  break: "border-l-emerald-300 bg-[var(--surface)]",
+  review: "border-l-slate-500 bg-[var(--surface-subtle)]",
+};
+
+function fmtTime(iso: string, tz: string) {
+  try {
+    return new Date(iso).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: tz || "UTC",
+    });
+  } catch {
+    return iso.slice(11, 16);
+  }
+}
+
+export default function AIPlannerPage() {
+  const queryClient = useQueryClient();
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rescheduleReason, setRescheduleReason] = useState("");
+  const [energy, setEnergy] = useState<"low" | "normal" | "high">("normal");
+
+  // Travel input
+  const [travelDest, setTravelDest] = useState("");
+  const [travelDateTime, setTravelDateTime] = useState("");
+  const [travelMode, setTravelMode] = useState<TransportMode>("train");
+  const [travelMins, setTravelMins] = useState("");
+
+  // Evening review form
+  const [accText, setAccText] = useState("");
+  const [intText, setIntText] = useState("");
+  const [adjText, setAdjText] = useState("");
+  const [energyRating, setEnergyRating] = useState("3");
+
+  const { data: status } = useQuery({ queryKey: ["ai-status"], queryFn: () => aiApi.status() });
+  const { data: plan } = useQuery({
+    queryKey: ["ai-plan", selectedDate],
+    queryFn: async () => {
+      try {
+        return await aiApi.getPlanByDate(selectedDate);
+      } catch {
+        return null;
+      }
+    },
+  });
+  const { data: travels = [] } = useQuery({
+    queryKey: ["ai-travel"],
+    queryFn: () => aiApi.listTravel(),
+  });
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["ai-plan"] });
+    queryClient.invalidateQueries({ queryKey: ["ai-travel"] });
+    queryClient.invalidateQueries({ queryKey: ["calendar"] });
+  };
+
+  const genMut = useMutation({
+    mutationFn: () => aiApi.generatePlan({ plan_date: selectedDate, energy_level: energy }),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Proposed schedule generated.");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not generate plan."),
+  });
+
+  const approveMut = useMutation({
+    mutationFn: () => aiApi.approvePlan(selectedDate),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Daily plan approved!");
+    },
+  });
+
+  const rescheduleMut = useMutation({
+    mutationFn: () =>
+      aiApi.reschedulePlan({
+        plan_date: selectedDate,
+        reason: rescheduleReason.trim(),
+        energy_level: energy,
+      }),
+    onSuccess: () => {
+      setRescheduleReason("");
+      invalidate();
+      toast.success("Revised schedule proposed — review changes before approving.");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Reschedule failed."),
+  });
+
+  const blockMut = useMutation({
+    mutationFn: (vars: { id: string; is_locked?: boolean; status?: string }) =>
+      aiApi.updatePlan(selectedDate, { blocks: [vars] }),
+    onSuccess: () => invalidate(),
+  });
+
+  const addTravelMut = useMutation({
+    mutationFn: () =>
+      aiApi.createTravel({
+        title: `Trip to ${travelDest.trim()}`,
+        destination: travelDest.trim(),
+        departure_time: new Date(travelDateTime).toISOString(),
+        transport_mode: travelMode,
+        duration_minutes: travelMins ? Number(travelMins) : null,
+        create_calendar_event: true,
+      }),
+    onSuccess: () => {
+      setTravelDest("");
+      setTravelDateTime("");
+      setTravelMins("");
+      invalidate();
+      toast.success("Travel plan added. Click Generate/Regenerate to adapt your schedule.");
+    },
+  });
+
+  const delTravelMut = useMutation({
+    mutationFn: (id: string) => aiApi.deleteTravel(id),
+    onSuccess: () => invalidate(),
+  });
+
+  const reviewMut = useMutation({
+    mutationFn: () =>
+      aiApi.createDailyReview({
+        review_date: selectedDate,
+        accomplished: accText,
+        not_completed: "",
+        interruptions: intText,
+        energy_rating: Number(energyRating),
+        tomorrow_adjustment: adjText,
+      }),
+    onSuccess: (res) => {
+      setAccText("");
+      setIntText("");
+      setAdjText("");
+      toast.success(res.summary_text);
+      queryClient.invalidateQueries({ queryKey: ["ai-profile"] });
+    },
+  });
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="AI Daily Planner"
+        description="Hybrid constraint-validated schedule adapting around your routine, tasks, events, habits, and travel."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              type="date"
+              aria-label="Plan date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="h-8 w-36 text-xs"
+            />
+            <SelectField
+              aria-label="Energy level"
+              value={energy}
+              onChange={(e) => setEnergy(e.target.value as "low" | "normal" | "high")}
+              className="h-8 w-28 text-xs"
+            >
+              <option value="low">Low energy</option>
+              <option value="normal">Normal</option>
+              <option value="high">High energy</option>
+            </SelectField>
+            <Button size="sm" onClick={() => genMut.mutate()} disabled={genMut.isPending}>
+              {plan ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+              <span>{plan ? "Regenerate" : "Generate plan"}</span>
+            </Button>
+          </div>
+        }
+      />
+
+      <AIStatusBanner status={status} />
+
+      {/* Daily briefing + warnings + approve */}
+      {plan ? (
+        <Panel className="p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-3xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={plan.status === "approved" ? "emerald" : "amber"} className="capitalize">
+                  {plan.status}
+                </Badge>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  {plan.plan_summary} · {plan.timezone} · {plan.generated_by}
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--text)]">{plan.briefing_text}</p>
+            </div>
+            <div className="flex gap-2">
+              {plan.status !== "approved" ? (
+                <Button size="sm" onClick={() => approveMut.mutate()} disabled={approveMut.isPending}>
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve plan
+                </Button>
+              ) : null}
+              <Button asChild variant="outline" size="sm">
+                <Link href="/ai-assistant">Ask AI</Link>
+              </Button>
+            </div>
+          </div>
+
+          {plan.validation_warnings.length > 0 ? (
+            <div className="space-y-1 pt-1">
+              {plan.validation_warnings.map((w, i) => (
+                <div
+                  key={i}
+                  className="flex items-center gap-2 rounded-md border border-amber-200 dark:border-amber-900/60 bg-[var(--warning-soft)] px-2.5 py-1.5 text-[11px] text-[var(--text)]"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
+                  <span>{w.message}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {plan.latest_diff ? (
+            <div className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-[11px] space-y-1">
+              <p className="font-semibold text-[var(--text)]">
+                Latest change diff ({plan.latest_diff.reason})
+              </p>
+              <p className="text-[var(--text-secondary)]">
+                Added: {plan.latest_diff.added?.length || 0} · Removed: {plan.latest_diff.removed?.length || 0} · Moved: {plan.latest_diff.moved?.length || 0}
+              </p>
+            </div>
+          ) : null}
+        </Panel>
+      ) : null}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Visual Timeline */}
+        <Panel className="lg:col-span-7">
+          <PanelHeader>
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <Calendar className="h-4 w-4 text-[var(--accent)]" />
+              <span>Schedule Timeline</span>
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Lock blocks to preserve them across regenerations
+            </span>
+          </PanelHeader>
+          <div className="divide-y divide-[var(--border)]">
+            {!plan || plan.blocks.length === 0 ? (
+              <div className="p-8 text-center space-y-3 text-xs text-[var(--text-muted)]">
+                <p>No AI schedule generated for {selectedDate} yet.</p>
+                <Button size="sm" onClick={() => genMut.mutate()} disabled={genMut.isPending}>
+                  <Sparkles className="h-3.5 w-3.5" /> Generate personalized plan
+                </Button>
+              </div>
+            ) : (
+              plan.blocks.map((b) => (
+                <div
+                  key={b.id}
+                  className={cn(
+                    "flex items-start justify-between gap-3 border-l-4 px-4 py-3 text-xs",
+                    TYPE_STYLE[b.activity_type] || "border-l-zinc-400"
+                  )}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <button
+                      type="button"
+                      aria-label={`Toggle block complete ${b.title}`}
+                      onClick={() =>
+                        blockMut.mutate({
+                          id: b.id,
+                          status: b.status === "completed" ? "planned" : "completed",
+                        })
+                      }
+                      className={cn(
+                        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border cursor-pointer",
+                        b.status === "completed"
+                          ? "border-[var(--success)] bg-[var(--success)] text-white"
+                          : "border-[var(--border-strong)] bg-[var(--surface)]"
+                      )}
+                    >
+                      {b.status === "completed" ? <Check className="h-3 w-3" /> : null}
+                    </button>
+                    <div className="min-w-0">
+                      <p className={cn("font-medium text-[var(--text)]", b.status === "completed" ? "line-through text-[var(--text-muted)]" : "")}>
+                        {b.title}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                        {fmtTime(b.start_time, plan.timezone)} – {fmtTime(b.end_time, plan.timezone)} · {b.activity_type.replace("_", " ")}
+                        {b.description ? ` · ${b.description}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={b.is_locked ? "Unlock block" : "Lock block"}
+                    onClick={() => blockMut.mutate({ id: b.id, is_locked: !b.is_locked })}
+                    className={cn(
+                      "rounded p-1 hover:bg-[var(--surface-hover)] cursor-pointer",
+                      b.is_locked ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                    )}
+                  >
+                    {b.is_locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </Panel>
+
+        {/* Adaptation, Travel & Evening Review */}
+        <div className="lg:col-span-5 space-y-5">
+          {/* Dynamic Reschedule */}
+          <Panel>
+            <PanelHeader>
+              <h2 className="text-sm font-semibold text-[var(--text)]">Adapt My Day</h2>
+            </PanelHeader>
+            <form
+              className="p-4 space-y-2.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (rescheduleReason.trim()) rescheduleMut.mutate();
+              }}
+            >
+              <Textarea
+                value={rescheduleReason}
+                onChange={(e) => setRescheduleReason(e.target.value)}
+                placeholder='e.g. "I woke up two hours late", "Skipping gym today", "Feeling tired"...'
+                className="min-h-[60px] text-xs"
+              />
+              <Button type="submit" variant="outline" size="sm" className="w-full" disabled={!rescheduleReason.trim() || rescheduleMut.isPending}>
+                <RefreshCw className="h-3.5 w-3.5" /> Propose revised schedule
+              </Button>
+            </form>
+          </Panel>
+
+          {/* Travel Plans */}
+          <Panel>
+            <PanelHeader>
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]">
+                <Plane className="h-4 w-4 text-cyan-600" />
+                <span>Travel Commitments ({travels.length})</span>
+              </div>
+            </PanelHeader>
+            <div className="p-4 border-b border-[var(--border)] space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <Input value={travelDest} onChange={(e) => setTravelDest(e.target.value)} placeholder="Destination (e.g. Bhopal)" className="h-8 text-xs" />
+                <SelectField value={travelMode} onChange={(e) => setTravelMode(e.target.value as TransportMode)} className="h-8 text-xs">
+                  <option value="train">Train</option>
+                  <option value="flight">Flight</option>
+                  <option value="drive">Drive</option>
+                  <option value="transit">Transit</option>
+                  <option value="other">Other</option>
+                </SelectField>
+                <Input type="datetime-local" value={travelDateTime} onChange={(e) => setTravelDateTime(e.target.value)} className="h-8 text-xs" aria-label="Departure time" />
+                <Input type="number" min={1} value={travelMins} onChange={(e) => setTravelMins(e.target.value)} placeholder="Duration min (optional)" className="h-8 text-xs" />
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-full"
+                disabled={!travelDest.trim() || !travelDateTime || addTravelMut.isPending}
+                onClick={() => addTravelMut.mutate()}
+              >
+                Add travel plan
+              </Button>
+            </div>
+            <div className="divide-y divide-[var(--border)]">
+              {travels.length === 0 ? (
+                <p className="px-4 py-4 text-center text-xs text-[var(--text-muted)]">No travel plans logged.</p>
+              ) : (
+                travels.map((tr) => (
+                  <div key={tr.id} className="flex items-start justify-between gap-2 px-4 py-2.5 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-medium text-[var(--text)]">{tr.title} ({tr.transport_mode})</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {tr.departure_time.slice(0, 16).replace("T", " ")} ·{" "}
+                        {tr.duration_minutes ? `${tr.duration_minutes}m (${tr.duration_source})` : "duration unknown"}
+                      </p>
+                      {tr.conflicts.length > 0 ? (
+                        <p className="text-[11px] text-[var(--warning)]">
+                          Conflicts with: {tr.conflicts.map((c) => c.title).join(", ")}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Button variant="ghost" size="iconSm" aria-label="Delete travel" onClick={() => delTravelMut.mutate(tr.id)}>
+                      <Trash2 className="h-3.5 w-3.5 text-[var(--destructive)]" />
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+          </Panel>
+
+          {/* Evening Review */}
+          <Panel>
+            <PanelHeader>
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]">
+                <Moon className="h-4 w-4 text-[var(--accent)]" />
+                <span>Evening Review</span>
+              </div>
+            </PanelHeader>
+            <form
+              className="p-4 space-y-2.5 text-xs"
+              onSubmit={(e) => {
+                e.preventDefault();
+                reviewMut.mutate();
+              }}
+            >
+              <Input value={accText} onChange={(e) => setAccText(e.target.value)} placeholder="What did you accomplish today?" className="h-8 text-xs" />
+              <Input value={intText} onChange={(e) => setIntText(e.target.value)} placeholder="What interrupted your schedule?" className="h-8 text-xs" />
+              <Input value={adjText} onChange={(e) => setAdjText(e.target.value)} placeholder="Anything to change tomorrow?" className="h-8 text-xs" />
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="ev-energy">Energy (1–5)</Label>
+                <SelectField id="ev-energy" value={energyRating} onChange={(e) => setEnergyRating(e.target.value)} className="h-8 w-20 text-xs">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </SelectField>
+              </div>
+              <Button type="submit" size="sm" className="w-full" disabled={reviewMut.isPending}>
+                Save evening review
+              </Button>
+            </form>
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}
