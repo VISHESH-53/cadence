@@ -27,6 +27,8 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
 COPY --chown=cadence:cadence app ./app
 COPY --chown=cadence:cadence migrations ./migrations
 COPY --chown=cadence:cadence alembic.ini ./alembic.ini
+COPY --chown=cadence:cadence start.sh ./start.sh
+RUN sed -i 's/\r$//' /app/start.sh && chown cadence:cadence /app/start.sh && chmod 755 /app/start.sh
 
 USER cadence
 EXPOSE 8000
@@ -34,4 +36,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/v1/health/live', timeout=3)"
 
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 2 --proxy-headers"]
+CMD ["/app/start.sh"]
