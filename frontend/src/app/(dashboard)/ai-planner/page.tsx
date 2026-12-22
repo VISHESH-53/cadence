@@ -14,6 +14,7 @@ import {
   Plane,
   RefreshCw,
   Sparkles,
+  Sun,
   Trash2,
   Unlock,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Label, SelectField, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
+import { VoiceInputButton } from "@/components/ui/voice-input";
 import { AIStatusBanner } from "@/features/ai/ai-status-banner";
 import { cn } from "@/lib/utils";
 import { aiApi } from "@/services/ai-api";
@@ -40,8 +42,16 @@ const TYPE_STYLE: Record<string, string> = {
   routine: "border-l-zinc-400 bg-[var(--surface-subtle)]",
   meal: "border-l-zinc-300 bg-[var(--surface-subtle)]",
   break: "border-l-emerald-300 bg-[var(--surface)]",
+  buffer: "border-l-slate-400 bg-[var(--surface-subtle)]/50",
+  free: "border-l-sky-400 bg-sky-50/30 dark:bg-sky-950/15",
   review: "border-l-slate-500 bg-[var(--surface-subtle)]",
 };
+
+const MORNING_CHIPS = [
+  "Wake at 8am, sleep at 11pm, 2 hours ML revision at 10am, lunch at 1pm",
+  "Light recovery day — skip gym, keep focus sessions gentle",
+  "Exam sprint: wake at 7am, 3 hours DSA from 9am to 12pm, skip office",
+];
 
 function fmtTime(iso: string, tz: string) {
   try {
@@ -57,7 +67,9 @@ function fmtTime(iso: string, tz: string) {
 
 export default function AIPlannerPage() {
   const queryClient = useQueryClient();
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const todayLocal = new Date().toISOString().slice(0, 10);
+  const [selectedDate, setSelectedDate] = useState(todayLocal);
+  const [morningPrompt, setMorningPrompt] = useState("");
   const [rescheduleReason, setRescheduleReason] = useState("");
   const [energy, setEnergy] = useState<"low" | "normal" | "high">("normal");
 
@@ -78,6 +90,9 @@ export default function AIPlannerPage() {
     queryKey: ["ai-plan", selectedDate],
     queryFn: async () => {
       try {
+        if (selectedDate === todayLocal) {
+          return await aiApi.getTodayPlan(true);
+        }
         return await aiApi.getPlanByDate(selectedDate);
       } catch {
         return null;
@@ -96,10 +111,21 @@ export default function AIPlannerPage() {
   };
 
   const genMut = useMutation({
-    mutationFn: () => aiApi.generatePlan({ plan_date: selectedDate, energy_level: energy }),
-    onSuccess: () => {
+    mutationFn: () =>
+      aiApi.generatePlan({
+        plan_date: selectedDate,
+        morning_prompt: morningPrompt.trim() || undefined,
+        energy_level: energy,
+        hour_by_hour: true,
+        auto_from_history: true,
+      }),
+    onSuccess: (res) => {
       invalidate();
-      toast.success("Proposed schedule generated.");
+      const src =
+        res.context_snapshot?.plan_source === "morning_prompt"
+          ? "from your morning prompt"
+          : "from your recent history";
+      toast.success(`Full hour-by-hour day built ${src}.`);
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not generate plan."),
   });
@@ -225,6 +251,45 @@ export default function AIPlannerPage() {
 
       <AIStatusBanner status={status} />
 
+      {/* Morning Prompt / Auto-Plan From History */}
+      <Panel className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
+            <Sun className="h-4 w-4 text-amber-500" />
+            <span>Morning check-in · Every waking hour planned automatically</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {MORNING_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setMorningPrompt(chip)}
+                className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text)] hover:border-[var(--border-strong)] cursor-pointer"
+              >
+                {chip.length > 36 ? `${chip.slice(0, 36)}…` : chip}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <Textarea
+            value={morningPrompt}
+            onChange={(e) => setMorningPrompt(e.target.value)}
+            placeholder='Optional: specify today ("wake at 8am, 2 hours ML revision at 10am, lunch at 1pm, skip gym, sleep at 11pm") — or leave blank to auto-build every hour from your history.'
+            className="min-h-[54px] text-xs flex-1"
+          />
+          <div className="flex sm:flex-col justify-end gap-2 shrink-0">
+            <VoiceInputButton
+              onTranscript={(t) => setMorningPrompt((p) => (p ? `${p} ${t}` : t))}
+            />
+            <Button size="sm" onClick={() => genMut.mutate()} disabled={genMut.isPending}>
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{morningPrompt.trim() ? "Build from prompt" : "Auto-plan day"}</span>
+            </Button>
+          </div>
+        </div>
+      </Panel>
+
       {/* Daily briefing + warnings + approve */}
       {plan ? (
         <Panel className="p-4 space-y-3">
@@ -234,11 +299,41 @@ export default function AIPlannerPage() {
                 <Badge variant={plan.status === "approved" ? "emerald" : "amber"} className="capitalize">
                   {plan.status}
                 </Badge>
+                <Badge variant="blue">
+                  {plan.context_snapshot?.plan_source === "morning_prompt"
+                    ? "Morning prompt"
+                    : "From your history"}
+                </Badge>
                 <span className="font-mono text-[11px] text-[var(--text-muted)]">
                   {plan.plan_summary} · {plan.timezone} · {plan.generated_by}
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-[var(--text)]">{plan.briefing_text}</p>
+              {(() => {
+                const hi = plan.context_snapshot?.history_insights as
+                  | {
+                      peak_focus_hour?: number | null;
+                      avg_energy_rating?: number | null;
+                      top_productive_domains?: string[];
+                    }
+                  | undefined;
+                if (!hi) return null;
+                const notes: string[] = [];
+                if (hi.peak_focus_hour !== undefined && hi.peak_focus_hour !== null) {
+                  notes.push(`Peak focus hour: ${String(hi.peak_focus_hour).padStart(2, "0")}:00`);
+                }
+                if (hi.avg_energy_rating !== undefined && hi.avg_energy_rating !== null) {
+                  notes.push(`Recent avg energy: ${hi.avg_energy_rating}/5`);
+                }
+                if (hi.top_productive_domains?.length) {
+                  notes.push(`Top productive sites: ${hi.top_productive_domains.join(", ")}`);
+                }
+                return notes.length ? (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    History signals used: {notes.join(" · ")}
+                  </p>
+                ) : null;
+              })()}
             </div>
             <div className="flex flex-wrap gap-2">
               {plan.status !== "approved" ? (

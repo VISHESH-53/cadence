@@ -366,3 +366,65 @@ def test_one_prompt_workspace_bootstrap_preview_apply_and_dedupe(client: TestCli
     assert ra2.json()["created"]["trackers"] == 0
     assert ra2.json()["created"]["goals"] == 0
 
+
+def test_full_day_hourly_planner_from_history_and_morning_prompt(client: TestClient) -> None:
+    register_user(client, email="hourly@example.com")
+    csrf = get_csrf_headers(client)
+
+    assert (
+        client.post(
+            "/api/v1/tasks",
+            json={"title": "Finish Algorithms Lab", "priority": "high", "estimated_minutes": 60},
+            headers=csrf,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/ai/reviews/daily",
+            json={"energy_rating": 4, "accomplished": "Solid morning coding"},
+            headers=csrf,
+        ).status_code
+        == 201
+    )
+
+    # 1. Auto-create today from history (every waking hour covered, zero overlaps)
+    auto_res = client.get("/api/v1/ai/planner/today?auto_create=true")
+    assert auto_res.status_code == 200
+    auto_plan = auto_res.json()
+    assert auto_plan["context_snapshot"]["plan_source"] == "user_history"
+    assert auto_plan["context_snapshot"]["hour_by_hour"] is True
+    assert auto_plan["context_snapshot"]["history_insights"]["avg_energy_rating"] == 4.0
+    blocks = auto_plan["blocks"]
+    assert len(blocks) >= 12
+    assert not [w for w in auto_plan["validation_warnings"] if w.get("code") == "overlap"]
+
+    for i in range(1, len(blocks)):
+        prev_end = datetime.fromisoformat(blocks[i - 1]["end_time"].replace("Z", "+00:00"))
+        cur_start = datetime.fromisoformat(blocks[i]["start_time"].replace("Z", "+00:00"))
+        gap_mins = (cur_start - prev_end).total_seconds() / 60
+        assert gap_mins <= 15, f"Unexpected gap of {gap_mins}m between blocks"
+
+    # 2. Override with specialized morning prompt
+    target_date = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
+    prompt_res = client.post(
+        "/api/v1/ai/planner/generate",
+        json={
+            "plan_date": target_date,
+            "morning_prompt": "Wake at 8am, sleep at 11pm, 2 hours ML revision at 10am, lunch at 1pm, skip gym",
+            "hour_by_hour": True,
+        },
+        headers=csrf,
+    )
+    assert prompt_res.status_code == 200
+    p_plan = prompt_res.json()
+    assert p_plan["context_snapshot"]["plan_source"] == "morning_prompt"
+    p_blocks = p_plan["blocks"]
+    titles_low = [b["title"].lower() for b in p_blocks]
+    assert any("ml revision" in t for t in titles_low)
+    assert any("lunch" in t for t in titles_low)
+    assert not any("exercise" in t or "gym" in t for t in titles_low)
+    assert not [w for w in p_plan["validation_warnings"] if w.get("code") == "overlap"]
+    assert p_blocks[0]["start_time"].endswith("T08:00:00Z")
+    assert p_blocks[-1]["end_time"].endswith("T23:00:00Z")
+

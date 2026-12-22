@@ -85,10 +85,19 @@ export const aiApi = {
     apiRequest<MessageResponse>(`/ai/conversations/${id}`, { method: "DELETE" }),
 
   // Daily Planner
-  getTodayPlan: () => apiRequest<AIDailyPlan | null>("/ai/planner/today"),
+  getTodayPlan: (autoCreate = false) =>
+    apiRequest<AIDailyPlan | null>(`/ai/planner/today${autoCreate ? "?auto_create=true" : ""}`),
   getPlanByDate: (date: string) => apiRequest<AIDailyPlan>(`/ai/planner/${date}`),
-  generatePlan: (body: { plan_date?: string; note?: string; energy_level?: "low" | "normal" | "high" } = {}) =>
-    apiRequest<AIDailyPlan>("/ai/planner/generate", { method: "POST", body }),
+  generatePlan: (
+    body: {
+      plan_date?: string;
+      note?: string;
+      morning_prompt?: string;
+      energy_level?: "low" | "normal" | "high";
+      hour_by_hour?: boolean;
+      auto_from_history?: boolean;
+    } = {}
+  ) => apiRequest<AIDailyPlan>("/ai/planner/generate", { method: "POST", body }),
   updatePlan: (
     date: string,
     body: {
@@ -108,8 +117,16 @@ export const aiApi = {
   ) => apiRequest<AIDailyPlan>(`/ai/planner/${date}`, { method: "PATCH", body }),
   approvePlan: (date: string) =>
     apiRequest<AIDailyPlan>(`/ai/planner/${date}/approve`, { method: "POST" }),
-  regeneratePlan: (date: string, body: { note?: string; energy_level?: "low" | "normal" | "high" } = {}) =>
-    apiRequest<AIDailyPlan>(`/ai/planner/${date}/regenerate`, { method: "POST", body }),
+  regeneratePlan: (
+    date: string,
+    body: {
+      note?: string;
+      morning_prompt?: string;
+      energy_level?: "low" | "normal" | "high";
+      hour_by_hour?: boolean;
+      auto_from_history?: boolean;
+    } = {}
+  ) => apiRequest<AIDailyPlan>(`/ai/planner/${date}/regenerate`, { method: "POST", body }),
   reschedulePlan: (body: {
     plan_date?: string;
     reason: string;

@@ -396,7 +396,10 @@ class AIDailyPlanResponse(BaseModel):
 class GeneratePlanRequest(BaseModel):
     plan_date: date | None = None
     note: str | None = Field(default=None, max_length=1000)
+    morning_prompt: str | None = Field(default=None, max_length=4000)
     energy_level: Literal["low", "normal", "high"] = "normal"
+    hour_by_hour: bool = True
+    auto_from_history: bool = True
 
 
 class BlockUpdateItem(BaseModel):

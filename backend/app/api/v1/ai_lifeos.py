@@ -267,17 +267,35 @@ def generate_plan(
         user,
         payload.plan_date,
         note=payload.note,
+        morning_prompt=payload.morning_prompt,
         energy_level=payload.energy_level,
-        reason=payload.note or "Generated daily schedule",
+        hour_by_hour=payload.hour_by_hour,
+        auto_from_history=payload.auto_from_history,
+        reason=payload.morning_prompt or payload.note or "Generated daily schedule",
     )
     return svc.serialize_plan(user, plan)
 
 
 @router.get("/planner/today", response_model=AIDailyPlanResponse | None)
-def get_today_plan(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_today_plan(
+    auto_create: bool = Query(default=False),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     svc = AILifeOSService(db)
     tz_name = user.profile.timezone if user.profile else "UTC"
-    plan = svc.planner.get_plan_for_date(user, user_today(tz_name))
+    today = user_today(tz_name)
+    plan = svc.planner.get_plan_for_date(user, today)
+    if plan is None and auto_create:
+        svc.ensure_ai_enabled(user.id)
+        plan = svc.planner.generate_plan(
+            user,
+            today,
+            hour_by_hour=True,
+            auto_from_history=True,
+            reason="Auto-generated hour-by-hour day plan from user history",
+            preserve_approved=True,
+        )
     return svc.serialize_plan(user, plan) if plan else None
 
 
@@ -396,8 +414,11 @@ def regenerate_plan(
         user,
         plan_date,
         note=payload.note,
+        morning_prompt=payload.morning_prompt,
         energy_level=payload.energy_level,
-        reason=payload.note or "User requested plan regeneration",
+        hour_by_hour=payload.hour_by_hour,
+        auto_from_history=payload.auto_from_history,
+        reason=payload.morning_prompt or payload.note or "User requested plan regeneration",
     )
     return svc.serialize_plan(user, plan)
 
