@@ -9,6 +9,7 @@ from app.api.v1 import (
     analytics,
     auth,
     calendar_planner_focus,
+    extension,
     habits_goals,
     health,
     integrations,
@@ -30,3 +31,4 @@ api_router.include_router(calendar_planner_focus.router)
 api_router.include_router(analytics.router)
 api_router.include_router(ai_lifeos.router)
 api_router.include_router(integrations.router)
+api_router.include_router(extension.router)

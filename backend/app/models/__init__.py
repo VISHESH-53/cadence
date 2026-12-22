@@ -16,6 +16,12 @@ from app.models.ai_lifeos import (
 )
 from app.models.calendar import CalendarEvent, CalendarRecurrenceRule
 from app.models.engagement import ActivityLog, Notification
+from app.models.extension import (
+    AutomationEvent,
+    AutomationRule,
+    ExtensionToken,
+    ScreenTimeEntry,
+)
 from app.models.goal import (
     Goal,
     GoalHabitLink,
@@ -107,4 +113,8 @@ __all__ = [
     "GoogleCalendarConnection",
     "PushSubscription",
     "SharedProgressLink",
+    "ExtensionToken",
+    "ScreenTimeEntry",
+    "AutomationRule",
+    "AutomationEvent",
 ]

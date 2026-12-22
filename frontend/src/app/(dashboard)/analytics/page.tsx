@@ -22,6 +22,7 @@ import { cn, COLOR_DOT_CLASSES, COLOR_HEX } from "@/lib/utils";
 import { apiRequest } from "@/lib/api-client";
 import { insightsApi } from "@/services/api";
 import { extendedAnalyticsApi } from "@/services/productivity-api";
+import { ScreenTimePanel } from "@/features/analytics/screen-time-panel";
 import type { AnalyticsRange, PeriodComparison } from "@/types/api";
 
 const RANGES: { key: AnalyticsRange; label: string }[] = [
@@ -582,6 +583,7 @@ export default function AnalyticsPage() {
           )}
         </>
       )}
+      <ScreenTimePanel days={range === "7d" ? 7 : range === "30d" ? 30 : 90} />
     </div>
   );
 }

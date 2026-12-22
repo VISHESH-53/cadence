@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
+import { ExtensionSettingsPanel } from "@/features/settings/extension-panel";
 import { apiRequest } from "@/lib/api-client";
 
 interface ShareLinkItem {
@@ -244,6 +245,8 @@ export function IntegrationsSettingsPanel() {
           </label>
         </div>
       </Panel>
+
+      <ExtensionSettingsPanel />
     </div>
   );
 }

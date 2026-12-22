@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cadence Screen Time</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>Cadence</span>
+      </div>
+      <div class="actions">
+        <button id="togglePauseBtn" class="btn-ghost" title="Pause or resume tracking">Pause</button>
+        <button id="openSettingsBtn" class="btn-ghost" title="Extension settings">Setup</button>
+      </div>
+    </header>
+
+    <main id="mainView">
+      <section class="summary">
+        <div>
+          <p class="muted">Active today</p>
+          <p id="totalTime" class="metric">0m</p>
+        </div>
+        <div class="status-pill" id="connStatus">Not linked</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span>Top sites</span>
+          <button id="syncBtn" class="link-btn">Sync now</button>
+        </div>
+        <div id="domainList" class="domain-list">
+          <p class="muted empty">Browse normally — active domains appear here automatically.</p>
+        </div>
+      </section>
+
+      <section id="eventsSection" class="card hidden">
+        <div class="card-head">
+          <span>Recent auto-updates</span>
+        </div>
+        <div id="eventsList" class="events-list"></div>
+      </section>
+
+      <p id="syncMeta" class="footer-note"></p>
+    </main>
+
+    <main id="settingsView" class="hidden">
+      <div class="card form-card">
+        <label for="apiBaseInput">Cadence API URL</label>
+        <input id="apiBaseInput" type="url" placeholder="https://cadence-roan-delta.vercel.app/api/v1" />
+
+        <label for="tokenInput">Extension Sync Token</label>
+        <input id="tokenInput" type="password" placeholder="cad_ext_..." />
+
+        <label for="ignoredInput">Ignored domains (comma-separated)</label>
+        <input id="ignoredInput" type="text" placeholder="bank.example.com, localhost" />
+
+        <p class="hint">
+          Create a token in Cadence → <strong>Settings → Browser Extension</strong>.
+          Domain-only tracking; Incognito is excluded.
+        </p>
+
+        <div class="row">
+          <button id="cancelSettingsBtn" class="btn-outline">Back</button>
+          <button id="saveSettingsBtn" class="btn-primary">Save &amp; Sync</button>
+        </div>
+        <p id="settingsFeedback" class="feedback"></p>
+      </div>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
