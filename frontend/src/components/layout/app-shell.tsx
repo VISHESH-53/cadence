@@ -31,6 +31,7 @@ import {
   Wand2,
   WifiOff,
   X,
+  Zap,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -84,9 +85,15 @@ const NAV_GROUPS = [
     ],
   },
   {
+    label: "Screen Time",
+    items: [
+      { href: "/screen-time", label: "Daily Usage", icon: Monitor },
+      { href: "/screen-time/setup", label: "Rules & Extension", icon: Zap },
+    ],
+  },
+  {
     label: "Insights",
     items: [
-      { href: "/screen-time", label: "Screen Time", icon: Monitor },
       { href: "/analytics", label: "Analytics", icon: BarChart3 },
       { href: "/activity", label: "Activity", icon: Activity },
       { href: "/notifications", label: "Notifications", icon: Bell },
@@ -275,7 +282,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </p>
             {group.items.map(({ href, label, icon: Icon }) => {
               const active =
-                pathname === href || (href !== "/dashboard" && pathname.startsWith(`${href}/`));
+                pathname === href ||
+                (href !== "/dashboard" && href !== "/screen-time" && pathname.startsWith(`${href}/`));
               return (
                 <Link
                   key={href}

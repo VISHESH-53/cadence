@@ -7,8 +7,9 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Chrome, ExternalLink } from "lucide-react";
+import Link from "next/link";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
-import { ExtensionSettingsPanel } from "@/features/settings/extension-panel";
 import { apiRequest } from "@/lib/api-client";
 
 interface ShareLinkItem {
@@ -246,7 +247,24 @@ export function IntegrationsSettingsPanel() {
         </div>
       </Panel>
 
-      <ExtensionSettingsPanel />
+      <Panel>
+        <PanelHeader>
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+            <Chrome className="h-4 w-4 text-[var(--accent)]" />
+            <span>Browser Extension &amp; Screen Time</span>
+          </div>
+        </PanelHeader>
+        <div className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
+          <span>
+            Manage sync tokens, daily Digital Wellbeing stats, and LeetCode / lecture auto-completion rules in the dedicated Screen Time section.
+          </span>
+          <Button asChild size="sm" variant="outline">
+            <Link href="/screen-time/setup">
+              <ExternalLink className="h-3.5 w-3.5" /> Open Screen Time
+            </Link>
+          </Button>
+        </div>
+      </Panel>
     </div>
   );
 }

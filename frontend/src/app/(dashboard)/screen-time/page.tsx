@@ -7,8 +7,8 @@ import {
   ChevronRight,
   Globe,
   RotateCcw,
-  Settings2,
 } from "lucide-react";
+import Link from "next/link";
 import React, { useState } from "react";
 import {
   Bar,
@@ -26,7 +26,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, SelectField } from "@/components/ui/input";
 import { Panel, PanelHeader, Skeleton } from "@/components/ui/primitives";
-import { ExtensionSettingsPanel } from "@/features/settings/extension-panel";
 import { cn } from "@/lib/utils";
 import { extensionApi, type ScreenTimeCategory } from "@/services/extension-api";
 
@@ -66,7 +65,6 @@ const CAT_COLORS: Record<ScreenTimeCategory, string> = {
 export default function ScreenTimePage() {
   const queryClient = useQueryClient();
   const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
-  const [showSetup, setShowSetup] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["screen-time-daily", selectedDate ?? "today"],
@@ -129,14 +127,20 @@ export default function ScreenTimePage() {
         title="Screen Time"
         description="Daily browser activity & automated habit/task completions — Digital Wellbeing style."
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowSetup((v) => !v)}
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            <span>{showSetup ? "Hide setup & rules" : "Setup & auto-rules"}</span>
-          </Button>
+          <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-xs">
+            <Link
+              href="/screen-time"
+              className="rounded-md bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--text)] shadow-sm"
+            >
+              Daily Usage
+            </Link>
+            <Link
+              href="/screen-time/setup"
+              className="rounded-md px-3 py-1.5 font-medium text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+            >
+              Rules &amp; Extension
+            </Link>
+          </div>
         }
       />
 
@@ -472,7 +476,6 @@ export default function ScreenTimePage() {
         </>
       )}
 
-      {showSetup ? <ExtensionSettingsPanel /> : null}
     </div>
   );
 }
