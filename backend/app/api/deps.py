@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ipaddress import ip_address
 from uuid import UUID
 
 import jwt
@@ -26,10 +27,21 @@ class AuthContext:
 
 
 def get_client_ip(request: Request) -> str:
+    """Extract a validated client IP from proxy headers without trusting arbitrary strings."""
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
-    return (request.client.host if request.client else "unknown")[:64]
+        # Prefer the last valid hop appended by the trusted proxy edge; fall back cleanly.
+        for candidate in reversed(forwarded.split(",")):
+            raw = candidate.strip()
+            try:
+                return str(ip_address(raw))[:64]
+            except ValueError:
+                continue
+    host = request.client.host if request.client else "unknown"
+    try:
+        return str(ip_address(host))[:64]
+    except ValueError:
+        return (host or "unknown")[:64]
 
 
 def get_user_agent(request: Request) -> str | None:

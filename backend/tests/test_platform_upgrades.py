@@ -177,3 +177,26 @@ def test_bootstrap_accepts_long_prompt_without_3500_truncation(client: TestClien
     resp = client.post("/api/v1/ai/bootstrap/preview", json={"prompt": long_prompt}, headers=csrf)
     assert resp.status_code == 200
     assert resp.json()["blueprint"]["goals"]
+
+
+def test_security_headers_body_limit_and_ip_validation(client: TestClient) -> None:
+    res = client.get("/api/v1/health/ready")
+    assert res.status_code == 200
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-frame-options"] == "DENY"
+    assert res.headers["x-permitted-cross-domain-policies"] == "none"
+    assert "microphone=(self)" in res.headers["permissions-policy"]
+    assert res.headers["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'"
+
+    # Oversized body rejected cleanly before parsing
+    oversized = client.post(
+        "/api/v1/ai/bootstrap/preview",
+        content=b'{"prompt":"x"}',
+        headers={"Content-Type": "application/json", "Content-Length": str(7 * 1024 * 1024)},
+    )
+    assert oversized.status_code == 413
+    assert oversized.json()["error"]["code"] == "payload_too_large"
+
+    # Spoofed/malformed X-Forwarded-For falls back safely without raising
+    spoof = client.get("/api/v1/auth/csrf", headers={"X-Forwarded-For": "not-an-ip, 203.0.113.10"})
+    assert spoof.status_code == 200

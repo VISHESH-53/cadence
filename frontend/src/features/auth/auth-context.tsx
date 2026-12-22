@@ -32,7 +32,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
     },
-    staleTime: 60_000,
+    staleTime: 120_000,
+    gcTime: 10 * 60_000,
     retry: false,
   });
 

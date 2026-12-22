@@ -31,18 +31,26 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CommandPalette } from "@/components/layout/command-palette";
 import { Button } from "@/components/ui/button";
 import { BrandMark, Skeleton } from "@/components/ui/primitives";
 import { useAuth } from "@/features/auth/auth-context";
-import { QuickAddTaskDialog } from "@/features/tasks/quick-add-dialog";
 import { cn, formatRelative, getInitials } from "@/lib/utils";
 import { authApi, insightsApi } from "@/services/api";
+
+const CommandPalette = dynamic(
+  () => import("@/components/layout/command-palette").then((m) => m.CommandPalette),
+  { ssr: false }
+);
+const QuickAddTaskDialog = dynamic(
+  () => import("@/features/tasks/quick-add-dialog").then((m) => m.QuickAddTaskDialog),
+  { ssr: false }
+);
 
 const NAV_GROUPS = [
   {
@@ -94,6 +102,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [paletteMounted, setPaletteMounted] = useState(false);
+  const [quickAddMounted, setQuickAddMounted] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [slowStart, setSlowStart] = useState(false);
@@ -131,7 +141,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   useEffect(() => {
+    if (paletteOpen) setPaletteMounted(true);
+  }, [paletteOpen]);
+
+  useEffect(() => {
+    if (quickAddOpen) setQuickAddMounted(true);
+  }, [quickAddOpen]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        Boolean(target?.isContentEditable) ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName || "");
+      const inDialog = Boolean(document.querySelector('[role="dialog"]'));
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
@@ -140,7 +163,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
-        !["INPUT", "TEXTAREA", "SELECT"].includes((e.target as HTMLElement)?.tagName || "")
+        !inEditable &&
+        !inDialog
       ) {
         e.preventDefault();
         setQuickAddOpen(true);
@@ -159,9 +183,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const markAllRead = useMutation({
     mutationFn: () => insightsApi.markAllNotificationsRead(),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: ["notifications"] });
+      const prev = queryClient.getQueryData<{ unread_count?: number; items?: Array<{ is_read?: boolean }> }>([
+        "notifications",
+        "preview",
+      ]);
+      if (prev) {
+        queryClient.setQueryData(["notifications", "preview"], {
+          ...prev,
+          unread_count: 0,
+          items: prev.items?.map((item) => ({ ...item, is_read: true })) ?? [],
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(["notifications", "preview"], ctx.prev);
+      }
+      toast.error("Could not mark notifications as read.");
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notifications"] });
       toast.success("All notifications marked as read.");
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
   });
 
@@ -558,12 +605,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <span>More</span>
         </button>
       </nav>
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        onQuickAddTask={() => setQuickAddOpen(true)}
-      />
-      <QuickAddTaskDialog open={quickAddOpen} onOpenChange={setQuickAddOpen} />
+      {paletteMounted ? (
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          onQuickAddTask={() => setQuickAddOpen(true)}
+        />
+      ) : null}
+      {quickAddMounted ? (
+        <QuickAddTaskDialog open={quickAddOpen} onOpenChange={setQuickAddOpen} />
+      ) : null}
     </div>
   );
 }

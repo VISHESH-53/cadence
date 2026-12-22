@@ -13,8 +13,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 30_000,
+            staleTime: 45_000,
+            gcTime: 10 * 60_000,
             refetchOnWindowFocus: false,
+            refetchOnReconnect: true,
             retry: (failureCount, error) => {
               if (error instanceof ApiError && [400, 401, 403, 404, 422].includes(error.status)) {
                 return false;

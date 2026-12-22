@@ -17,7 +17,11 @@ from app.core.database import init_database
 from app.core.exceptions import AppError
 from app.core.logging import configure_logging, request_id_ctx
 from app.core.redis_client import configure_cache
-from app.middleware.security import RequestContextAndSecurityMiddleware
+from app.middleware.security import (
+    MaxBodySizeMiddleware,
+    RequestContextAndSecurityMiddleware,
+    SelectiveGZipMiddleware,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +76,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         # Ensure dependency overrides see the custom settings instance
         app.dependency_overrides[get_settings] = lambda: settings_override
 
+    # Middleware order (last added runs outermost on incoming requests):
+    app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
+    app.add_middleware(MaxBodySizeMiddleware, max_bytes=6 * 1024 * 1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -79,6 +86,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
+        max_age=600,
     )
     app.add_middleware(RequestContextAndSecurityMiddleware, settings=settings)
 

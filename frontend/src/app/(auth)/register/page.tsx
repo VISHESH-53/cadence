@@ -192,7 +192,11 @@ export default function RegisterPage() {
                   ))}
                 </div>
               </div>
-            ) : null}
+            ) : (
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Use 10+ characters with uppercase, lowercase, a number, and a symbol.
+              </p>
+            )}
             {errors.password ? (
               <p className="text-xs text-[var(--destructive)]">{errors.password.message}</p>
             ) : null}
@@ -224,7 +228,23 @@ export default function RegisterPage() {
                 htmlFor="accept-terms"
                 className="text-xs font-normal leading-relaxed text-[var(--text-secondary)] cursor-pointer"
               >
-                I agree to the Terms of Service and Privacy Policy.
+                I agree to the{" "}
+                <Link
+                  href="/terms"
+                  onClick={(e) => e.stopPropagation()}
+                  className="font-medium text-[var(--accent)] hover:underline"
+                >
+                  Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link
+                  href="/privacy"
+                  onClick={(e) => e.stopPropagation()}
+                  className="font-medium text-[var(--accent)] hover:underline"
+                >
+                  Privacy Policy
+                </Link>
+                .
               </Label>
             </div>
             {errors.accept_terms ? (

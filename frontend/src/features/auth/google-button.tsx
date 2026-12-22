@@ -1,10 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useTheme } from "next-themes";
 import React, { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/primitives";
 import { authApi } from "@/services/api";
 import type { AuthSessionResponse } from "@/types/api";
-import { Button } from "@/components/ui/button";
 
 declare global {
   interface Window {
@@ -22,6 +24,12 @@ declare global {
   }
 }
 
+const initializedClients = new Set<string>();
+const activeHandlers: {
+  onSuccess: ((session: AuthSessionResponse) => void) | null;
+  onError: ((msg: string) => void) | null;
+} = { onSuccess: null, onError: null };
+
 export function GoogleAuthButton({
   onSuccess,
   onError,
@@ -31,9 +39,17 @@ export function GoogleAuthButton({
   onError: (msg: string) => void;
   label?: string;
 }) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const buttonContainerRef = useRef<HTMLDivElement | null>(null);
+  const { resolvedTheme } = useTheme();
+  const [containerWidth, setContainerWidth] = useState<number>(0);
   const [gsiReady, setGsiReady] = useState(false);
   const [showConfigNotice, setShowConfigNotice] = useState(false);
+
+  useEffect(() => {
+    activeHandlers.onSuccess = onSuccess;
+    activeHandlers.onError = onError;
+  }, [onSuccess, onError]);
 
   const { data: providers } = useQuery({
     queryKey: ["auth", "providers"],
@@ -41,40 +57,66 @@ export function GoogleAuthButton({
     staleTime: 300_000,
   });
 
+  // Track the real card width so Google's iframe never overflows narrow mobile screens.
   useEffect(() => {
-    if (!providers?.google_oauth || !providers.google_client_id) return;
+    const el = wrapperRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) setContainerWidth(Math.min(Math.max(w, 200), 360));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [providers?.google_oauth]);
 
-    const existing = document.getElementById("google-gsi-script");
-    const init = () => {
+  useEffect(() => {
+    if (!providers?.google_oauth || !providers.google_client_id || containerWidth <= 0) return;
+
+    const gsiTheme = resolvedTheme === "dark" ? "filled_black" : "outline";
+
+    const render = () => {
       if (!window.google?.accounts?.id || !buttonContainerRef.current) return;
-      window.google.accounts.id.initialize({
-        client_id: providers.google_client_id!,
-        callback: async (response) => {
-          if (!response.credential) {
-            onError("Google did not return an identity token. Please try again.");
-            return;
-          }
-          try {
-            const session = await authApi.googleLogin(response.credential, true);
-            onSuccess(session);
-          } catch (err) {
-            onError(err instanceof Error ? err.message : "Google sign-in failed.");
-          }
-        },
-      });
+      const clientId = providers.google_client_id!;
+      if (!initializedClients.has(clientId)) {
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: async (response) => {
+            if (!response.credential) {
+              activeHandlers.onError?.("Google did not return an identity token. Please try again.");
+              return;
+            }
+            try {
+              const session = await authApi.googleLogin(response.credential, true);
+              activeHandlers.onSuccess?.(session);
+            } catch (err) {
+              activeHandlers.onError?.(err instanceof Error ? err.message : "Google sign-in failed.");
+            }
+          },
+        });
+        initializedClients.add(clientId);
+      }
       buttonContainerRef.current.innerHTML = "";
       window.google.accounts.id.renderButton(buttonContainerRef.current, {
-        theme: "outline",
+        theme: gsiTheme,
         size: "large",
         shape: "rectangular",
-        width: 350,
+        width: containerWidth,
         text: "continue_with",
+        logo_alignment: "center",
       });
       setGsiReady(true);
     };
 
+    const existing = document.getElementById("google-gsi-script");
     if (existing) {
-      init();
+      if (window.google?.accounts?.id) {
+        render();
+      } else {
+        existing.addEventListener("load", render, { once: true });
+      }
       return;
     }
 
@@ -83,18 +125,21 @@ export function GoogleAuthButton({
     script.src = "https://accounts.google.com/gsi/client";
     script.async = true;
     script.defer = true;
-    script.onload = init;
-    script.onerror = () => onError("Failed to load Google Identity Services.");
+    script.onload = render;
+    script.onerror = () => activeHandlers.onError?.("Failed to load Google Identity Services.");
     document.head.appendChild(script);
-  }, [providers, onSuccess, onError]);
+  }, [providers?.google_oauth, providers?.google_client_id, resolvedTheme, containerWidth]);
 
   if (providers?.google_oauth && providers.google_client_id) {
     return (
-      <div className="space-y-1.5">
-        <div ref={buttonContainerRef} className="flex justify-center min-h-[40px]" />
-        {!gsiReady ? (
-          <p className="text-center text-xs text-[var(--text-muted)]">Loading Google sign-in...</p>
-        ) : null}
+      <div ref={wrapperRef} className="w-full overflow-hidden">
+        <div className="relative flex min-h-[42px] w-full items-center justify-center">
+          {!gsiReady ? <Skeleton className="h-[40px] w-full rounded-md" /> : null}
+          <div
+            ref={buttonContainerRef}
+            className={gsiReady ? "flex w-full justify-center overflow-hidden" : "sr-only"}
+          />
+        </div>
       </div>
     );
   }

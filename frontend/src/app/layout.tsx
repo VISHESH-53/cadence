@@ -18,11 +18,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Cadence — Progress & Goal Tracker",
+    default: "Cadence — Productivity & AI LifeOS",
     template: "%s · Cadence",
   },
   description:
-    "Track commitments, log verifiable progress history, monitor deadlines, and analyze execution trends.",
+    "Track goals, habits, tasks, projects, focus sessions, and AI-powered daily schedules with historical precision.",
   manifest: "/manifest.json",
   icons: {
     icon: "/icon-192.png",
@@ -31,7 +31,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#2563EB",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#FAFAFA" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090B" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
