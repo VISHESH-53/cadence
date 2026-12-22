@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -15,9 +15,10 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, verify_csrf
 from app.core.database import get_db
+from app.core.encryption import sanitize_for_prompt, wrap_untrusted_data
 from app.core.exceptions import NotFoundError
 from app.core.timezone_utils import user_today
-from app.models.ai_lifeos import AIPlanChange
+from app.models.ai_lifeos import AIConversation, AIMessage, AIPlanChange
 from app.models.user import User
 from app.schemas.ai_lifeos import (
     AIChatRequest,
@@ -535,14 +536,135 @@ def bootstrap_refine(
     return AIBootstrapService(db).refine(user, payload.blueprint, payload.instruction)
 
 
-# --- Streaming AI Chat (Server-Sent Events) ---
+# --- Streaming AI Chat (Server-Sent Events with live provider token streaming) ---
+_ACTION_KEYWORDS = (
+    "plan my",
+    "schedule",
+    "create ",
+    "add ",
+    "make ",
+    "move ",
+    "reschedule",
+    "remind",
+    "travel",
+    "trip ",
+    "flight",
+    "train",
+    "i prefer",
+    "i like to",
+    "work best",
+    "study best",
+    "complete ",
+    "mark ",
+    "finish ",
+)
+
+
 @router.post("/chat/stream", dependencies=[Depends(verify_csrf)])
 def chat_stream(
     payload: AIChatRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    res = AIAssistantService(db).chat(
+    svc = AIAssistantService(db)
+    svc.lifeos.ensure_ai_enabled(user.id)
+    low = payload.message.lower()
+    use_live_stream = svc.ai.is_configured and not any(k in low for k in _ACTION_KEYWORDS)
+
+    if use_live_stream:
+        svc.ai.check_rate_limit(user.id)
+        if payload.conversation_id:
+            conv = svc.get_conversation(user, payload.conversation_id)
+        else:
+            conv = AIConversation(
+                user_id=user.id,
+                title=sanitize_for_prompt(payload.message, 60) or "LifeOS chat",
+                purpose="assistant",
+            )
+            db.add(conv)
+            db.flush()
+        prior_history = svc._build_history_messages(conv, exclude_last=False)
+        db.add(
+            AIMessage(
+                conversation_id=conv.id,
+                user_id=user.id,
+                role="user",
+                content=payload.message.strip(),
+            )
+        )
+        db.flush()
+        sys_prompt, snapshot = svc._build_assistant_context(user)
+        llm_msgs = [
+            {"role": "user", "content": wrap_untrusted_data("user_context", json.dumps(snapshot), max_len=8000)},
+            *prior_history,
+            {"role": "user", "content": wrap_untrusted_data("user_message", payload.message, max_len=4000)},
+        ]
+        conv_id = conv.id
+
+        def _live_event_gen():
+            chunks: list[str] = []
+            for delta in svc.ai.stream_text(
+                user_id=user.id,
+                feature="chat_stream",
+                system_prompt=sys_prompt,
+                messages=llm_msgs,
+                max_tokens=1600,
+            ):
+                chunks.append(delta)
+                yield f"data: {json.dumps({'type': 'delta', 'text': delta})}\n\n"
+            reply_text = "".join(chunks).strip()
+            ai_mode = "hybrid_llm"
+            tool_trace: list[dict[str, Any]] = []
+            proposed_actions = []
+            if not reply_text:
+                reply_text, tool_trace, proposed_actions = svc._handle_deterministic_chat(user, payload.message)
+                ai_mode = "deterministic"
+                yield f"data: {json.dumps({'type': 'delta', 'text': reply_text})}\n\n"
+            db.add(
+                AIMessage(
+                    conversation_id=conv_id,
+                    user_id=user.id,
+                    role="assistant",
+                    content=reply_text,
+                    metadata_json={
+                        "ai_mode": ai_mode,
+                        "tool_trace": tool_trace,
+                        "proposed_actions": [a.model_dump() for a in proposed_actions],
+                    },
+                )
+            )
+            conv_row = svc.get_conversation(user, conv_id)
+            conv_row.updated_at = datetime.now(UTC)
+            db.commit()
+            db.expire_all()
+            conv_final = svc.get_conversation(user, conv_id)
+            final_payload = {
+                "type": "done",
+                "conversation_id": str(conv_final.id),
+                "ai_mode": ai_mode,
+                "tool_trace": tool_trace,
+                "proposed_actions": [a.model_dump() for a in proposed_actions],
+                "messages": [
+                    {
+                        "id": str(m.id),
+                        "conversation_id": str(m.conversation_id),
+                        "role": m.role,
+                        "content": m.content,
+                        "metadata_json": m.metadata_json,
+                        "created_at": m.created_at.isoformat(),
+                    }
+                    for m in conv_final.messages
+                ],
+            }
+            yield f"data: {json.dumps(final_payload)}\n\n"
+
+        return StreamingResponse(
+            _live_event_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    res = svc.chat(
         user,
         message=payload.message,
         conversation_id=payload.conversation_id,

@@ -59,6 +59,7 @@ class AIStatusResponse(BaseModel):
     ai_configured: bool
     provider: str
     model: str
+    fallback_model: str | None = None
     mode: Literal["hybrid_llm", "deterministic"]
     routing_configured: bool
     onboarding_completed: bool
@@ -245,6 +246,9 @@ class ProposedAction(BaseModel):
     action_type: Literal[
         "create_task",
         "create_event",
+        "create_habit",
+        "create_goal",
+        "complete_task",
         "move_task",
         "save_memory",
         "create_travel",
@@ -274,6 +278,9 @@ class ExecuteActionRequest(BaseModel):
     action_type: Literal[
         "create_task",
         "create_event",
+        "create_habit",
+        "create_goal",
+        "complete_task",
         "move_task",
         "save_memory",
         "create_travel",

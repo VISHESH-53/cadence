@@ -33,6 +33,7 @@ export interface AIStatus {
   ai_configured: boolean;
   provider: string;
   model: string;
+  fallback_model?: string | null;
   mode: AIMode;
   routing_configured: boolean;
   onboarding_completed: boolean;
@@ -135,7 +136,16 @@ export interface AIConversationDetail {
 
 export interface ProposedAction {
   action_id: string;
-  action_type: "create_task" | "create_event" | "move_task" | "save_memory" | "create_travel" | "apply_plan";
+  action_type:
+    | "create_task"
+    | "create_event"
+    | "create_habit"
+    | "create_goal"
+    | "complete_task"
+    | "move_task"
+    | "save_memory"
+    | "create_travel"
+    | "apply_plan";
   label: string;
   description: string;
   payload: Record<string, unknown>;

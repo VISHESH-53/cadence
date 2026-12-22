@@ -101,8 +101,9 @@ class Settings(BaseSettings):
     ai_provider: str = ""
     ai_api_key: str | None = None
     ai_model: str | None = None
+    ai_fallback_model: str | None = None
     ai_base_url: str | None = None
-    ai_timeout_seconds: float = 30.0
+    ai_timeout_seconds: float = 45.0
     ai_max_retries: int = 2
     ai_rate_limit_per_minute: int = 20
     ai_cost_input_per_1m: float = 0.0

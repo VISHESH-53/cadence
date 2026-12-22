@@ -524,7 +524,7 @@ class AIBootstrapService:
                 messages=[{"role": "user", "content": payload_txt}],
                 json_mode=True,
                 temperature=0.2,
-                max_tokens=2200,
+                max_tokens=6000,
             )
             if resp.ok:
                 parsed = self.ai.parse_json_object(resp.text)
@@ -615,7 +615,7 @@ Rules:
                 messages=[{"role": "user", "content": wrap_untrusted_data("setup_prompt", prompt, max_len=100_000)}],
                 json_mode=True,
                 temperature=0.25,
-                max_tokens=2200,
+                max_tokens=6000,
             )
             if resp.ok:
                 parsed = self.ai.parse_json_object(resp.text)

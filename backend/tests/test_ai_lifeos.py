@@ -451,3 +451,140 @@ def test_weekly_plan_and_briefing_with_goals_json_safe(client: TestClient) -> No
     assert br.status_code == 200
     assert isinstance(br.json()["active_goals"][0]["progress_pct"], (int, float))
 
+
+def test_ai_gateway_defaults_fallback_multiturn_tools_and_new_actions(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    import httpx
+
+    from app.services.ai_provider_service import _DEFAULT_MODELS, AIProviderService, AIResponse, AIToolCall
+
+    assert _DEFAULT_MODELS["gemini"] == "gemini-2.5-flash"
+    assert _DEFAULT_MODELS["openai"] == "gpt-4.1-mini"
+    assert _DEFAULT_MODELS["anthropic"] == "claude-sonnet-4-20250514"
+
+    register_user(client, email="aiupgrade@example.com")
+    csrf = get_csrf_headers(client)
+
+    # Seed task & execute new actions (create_habit, create_goal, complete_task)
+    h_act = client.post(
+        "/api/v1/ai/actions/execute",
+        json={"action_type": "create_habit", "payload": {"name": "Read 20 pages", "frequency_type": "daily"}},
+        headers=csrf,
+    )
+    assert h_act.status_code == 200
+    assert h_act.json()["entity_type"] == "habit"
+
+    g_act = client.post(
+        "/api/v1/ai/actions/execute",
+        json={"action_type": "create_goal", "payload": {"title": "Ship v5", "target_value": 50, "unit_label": "pts"}},
+        headers=csrf,
+    )
+    assert g_act.status_code == 200
+    assert g_act.json()["entity_type"] == "goal"
+
+    task = client.post("/api/v1/tasks", json={"title": "Refactor cache"}, headers=csrf).json()
+    c_act = client.post(
+        "/api/v1/ai/actions/execute",
+        json={"action_type": "complete_task", "payload": {"task_id": task["id"]}},
+        headers=csrf,
+    )
+    assert c_act.status_code == 200
+    assert client.get(f"/api/v1/tasks/{task['id']}").json()["status"] == "done"
+
+    # Cross-user IDOR on complete_task
+    client.cookies.clear()
+    register_user(client, email="aiupgrade2@example.com")
+    csrf2 = get_csrf_headers(client)
+    assert (
+        client.post(
+            "/api/v1/ai/actions/execute",
+            json={"action_type": "complete_task", "payload": {"task_id": task["id"]}},
+            headers=csrf2,
+        ).status_code
+        == 404
+    )
+
+    # Verify fallback model failover when primary returns 503
+    called_models: list[str] = []
+
+    def fake_call_openai_compat(self, *, model_name, **kwargs):
+        called_models.append(model_name)
+        if model_name == "primary-model":
+            req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+            resp = httpx.Response(503, request=req)
+            raise httpx.HTTPStatusError("down", request=req, response=resp)
+        return AIResponse(ok=True, mode="hybrid_llm", text="Fallback answered!", prompt_tokens=10, completion_tokens=5)
+
+    from app.core.config import Settings
+
+    fb_settings = Settings(
+        environment="testing",
+        ai_provider="openai",
+        ai_api_key="test-key",
+        ai_model="primary-model",
+        ai_fallback_model="backup-model",
+        ai_max_retries=0,
+    )
+    monkeypatch.setattr(AIProviderService, "_call_openai_compat", fake_call_openai_compat)
+    fake_db = MagicMock()
+    svc = AIProviderService(fake_db, fb_settings)
+    from uuid import uuid4
+
+    out = svc.complete(
+        user_id=uuid4(),
+        feature="chat",
+        system_prompt="sys",
+        messages=[{"role": "user", "content": "hi"}],
+    )
+    assert out.ok is True
+    assert out.model_used == "backup-model"
+    assert called_models == ["primary-model", "backup-model"]
+
+    # Verify 2-pass tool calling + multi-turn history flows into Pass 2
+    seen_calls: list[list[dict]] = []
+
+    def fake_complete_loop(self, *, feature, messages, **kwargs):
+        seen_calls.append(messages)
+        if len(seen_calls) == 1:
+            return AIResponse(
+                ok=True,
+                mode="hybrid_llm",
+                text="",
+                tool_calls=[AIToolCall(id="tc1", name="read_screen_time", arguments={})],
+            )
+        return AIResponse(ok=True, mode="hybrid_llm", text="You spent 0m distracting today.")
+
+    # Log in back as user 1 to verify conversation GROUP BY count and 2-pass chat
+    client.cookies.clear()
+    client.post(
+        "/api/v1/auth/login",
+        json={"email": "aiupgrade@example.com", "password": "StrongPass!2026"},
+        headers=get_csrf_headers(client),
+    )
+    csrf1 = get_csrf_headers(client)
+    first_chat = client.post("/api/v1/ai/chat", json={"message": "Hello assistant"}, headers=csrf1)
+    assert first_chat.status_code == 200
+    cid = first_chat.json()["conversation_id"]
+
+    monkeypatch.setattr(AIProviderService, "is_configured", property(lambda self: True))
+    monkeypatch.setattr(AIProviderService, "complete", fake_complete_loop)
+    second_chat = client.post(
+        "/api/v1/ai/chat",
+        json={"conversation_id": cid, "message": "Check my screen time"},
+        headers=csrf1,
+    )
+    assert second_chat.status_code == 200
+    assert second_chat.json()["reply"] == "You spent 0m distracting today."
+    assert len(seen_calls) == 2
+    # Pass 1 received prior turn ("Hello assistant"); Pass 2 received verified tool output JSON!
+    assert any("Hello assistant" in str(m.get("content", "")) for m in seen_calls[0])
+    assert any("tool_results" in str(m.get("content", "")) and "top_domains" in str(m.get("content", "")) for m in seen_calls[1])
+
+    convs = client.get("/api/v1/ai/conversations").json()
+    matched = [c for c in convs if c["id"] == cid]
+    assert matched and matched[0]["message_count"] == 4
+

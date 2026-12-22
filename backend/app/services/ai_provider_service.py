@@ -1,4 +1,4 @@
-"""Provider-independent AI service with retries, tool calling, JSON validation, and usage logging."""
+"""Provider-independent AI gateway with modern defaults, fallback model failover, tool loops, and live SSE streaming."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -28,10 +29,10 @@ _DEFAULT_BASE_URLS = {
 }
 
 _DEFAULT_MODELS = {
-    "openai": "gpt-4o-mini",
-    "openrouter": "openai/gpt-4o-mini",
-    "gemini": "gemini-2.0-flash",
-    "anthropic": "claude-3-5-sonnet-latest",
+    "openai": "gpt-4.1-mini",
+    "openrouter": "openai/gpt-4.1-mini",
+    "gemini": "gemini-2.5-flash",
+    "anthropic": "claude-sonnet-4-20250514",
     "ollama": "llama3.1",
 }
 
@@ -55,6 +56,7 @@ class AIResponse:
     completion_tokens: int = 0
     estimated_cost_usd: float = 0.0
     latency_ms: int = 0
+    model_used: str = ""
     error: str | None = None
 
 
@@ -79,6 +81,13 @@ class AIProviderService:
         return _DEFAULT_MODELS.get(self.provider, "deterministic-engine")
 
     @property
+    def fallback_model(self) -> str | None:
+        fb = (self.settings.ai_fallback_model or "").strip()
+        if fb and fb != self.model:
+            return fb
+        return None
+
+    @property
     def base_url(self) -> str:
         if self.settings.ai_base_url and self.settings.ai_base_url.strip():
             return self.settings.ai_base_url.strip().rstrip("/")
@@ -93,6 +102,7 @@ class AIProviderService:
             "ai_configured": self.is_configured,
             "provider": self.provider,
             "model": self.model if self.is_configured else "deterministic-constraint-engine",
+            "fallback_model": self.fallback_model if self.is_configured else None,
             "mode": "hybrid_llm" if self.is_configured else "deterministic",
             "routing_configured": self.settings.routing_configured,
         }
@@ -115,17 +125,19 @@ class AIProviderService:
         *,
         user_id: UUID,
         feature: str,
+        model_name: str | None = None,
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
         latency_ms: int = 0,
         status: str = "ok",
     ) -> float:
         cost = self._estimate_cost(prompt_tokens, completion_tokens)
+        chosen = model_name or self.model
         log = AIUsageLog(
             user_id=user_id,
             feature=feature[:32],
             provider=self.provider[:32],
-            model=(self.model if status == "ok" else "deterministic-constraint-engine")[:120],
+            model=(chosen if status == "ok" else "deterministic-constraint-engine")[:120],
             prompt_tokens=max(0, prompt_tokens),
             completion_tokens=max(0, completion_tokens),
             estimated_cost_usd=cost,
@@ -142,13 +154,13 @@ class AIProviderService:
         user_id: UUID,
         feature: str,
         system_prompt: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         json_mode: bool = False,
         temperature: float = 0.3,
-        max_tokens: int = 900,
+        max_tokens: int = 1200,
     ) -> AIResponse:
-        """Invoke the configured LLM with retries/timeouts, or return deterministic fallback signal."""
+        """Invoke primary LLM (with retries + optional fallback model), or signal deterministic fallback."""
         if not self.is_configured:
             self._record_usage(user_id=user_id, feature=feature, status="fallback")
             return AIResponse(ok=False, mode="deterministic", error="AI provider is not configured.")
@@ -157,53 +169,67 @@ class AIProviderService:
             self._record_usage(user_id=user_id, feature=feature, status="fallback")
             return AIResponse(ok=False, mode="deterministic", error="AI base URL is missing.")
 
+        models_to_try = [self.model]
+        if self.fallback_model:
+            models_to_try.append(self.fallback_model)
+
         t0 = time.monotonic()
         attempts = max(1, self.settings.ai_max_retries + 1)
         last_err: str | None = None
 
-        for attempt in range(attempts):
-            try:
-                if self.provider == "anthropic":
-                    resp = self._call_anthropic(
-                        system_prompt=system_prompt,
-                        messages=messages,
-                        tools=tools,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
+        for model_name in models_to_try:
+            retry_json_mode = json_mode
+            for attempt in range(attempts):
+                try:
+                    if self.provider == "anthropic":
+                        resp = self._call_anthropic(
+                            model_name=model_name,
+                            system_prompt=system_prompt,
+                            messages=messages,
+                            tools=tools,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                        )
+                    else:
+                        resp = self._call_openai_compat(
+                            model_name=model_name,
+                            system_prompt=system_prompt,
+                            messages=messages,
+                            tools=tools,
+                            json_mode=retry_json_mode,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                        )
+                    latency_ms = int((time.monotonic() - t0) * 1000)
+                    cost = self._record_usage(
+                        user_id=user_id,
+                        feature=feature,
+                        model_name=model_name,
+                        prompt_tokens=resp.prompt_tokens,
+                        completion_tokens=resp.completion_tokens,
+                        latency_ms=latency_ms,
+                        status="ok",
                     )
-                else:
-                    resp = self._call_openai_compat(
-                        system_prompt=system_prompt,
-                        messages=messages,
-                        tools=tools,
-                        json_mode=json_mode,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                    )
-                latency_ms = int((time.monotonic() - t0) * 1000)
-                cost = self._record_usage(
-                    user_id=user_id,
-                    feature=feature,
-                    prompt_tokens=resp.prompt_tokens,
-                    completion_tokens=resp.completion_tokens,
-                    latency_ms=latency_ms,
-                    status="ok",
-                )
-                resp.latency_ms = latency_ms
-                resp.estimated_cost_usd = cost
-                return resp
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                last_err = f"network_error:{type(exc).__name__}"
-            except httpx.HTTPStatusError as exc:
-                code = exc.response.status_code
-                last_err = f"http_{code}"
-                if code not in (429, 500, 502, 503, 504):
+                    resp.latency_ms = latency_ms
+                    resp.estimated_cost_usd = cost
+                    resp.model_used = model_name
+                    return resp
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_err = f"network_error:{type(exc).__name__}"
+                except httpx.HTTPStatusError as exc:
+                    code = exc.response.status_code
+                    last_err = f"http_{code}"
+                    # Gracefully retry once without response_format if the provider rejects json_object mode
+                    if code == 400 and retry_json_mode and self.provider != "anthropic":
+                        retry_json_mode = False
+                        continue
+                    if code not in (429, 500, 502, 503, 504):
+                        break
+                except Exception as exc:
+                    last_err = f"unexpected:{type(exc).__name__}"
                     break
-            except Exception as exc:
-                last_err = f"unexpected:{type(exc).__name__}"
-                break
-            if attempt < attempts - 1:
-                time.sleep(0.4 * (2**attempt))
+                if attempt < attempts - 1:
+                    time.sleep(0.35 * (2**attempt))
 
         latency_ms = int((time.monotonic() - t0) * 1000)
         logger.warning(
@@ -213,11 +239,106 @@ class AIProviderService:
         self._record_usage(user_id=user_id, feature=feature, latency_ms=latency_ms, status="error")
         return AIResponse(ok=False, mode="deterministic", latency_ms=latency_ms, error=last_err)
 
+    def stream_text(
+        self,
+        *,
+        user_id: UUID,
+        feature: str,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        temperature: float = 0.35,
+        max_tokens: int = 1600,
+    ) -> Iterator[str]:
+        """Yield live text deltas from OpenAI-compatible or Anthropic streaming endpoints."""
+        if not self.is_configured or not self.base_url:
+            return
+
+        t0 = time.monotonic()
+        emitted = 0
+        status = "ok"
+        try:
+            if self.provider == "anthropic":
+                headers = {
+                    "Content-Type": "application/json",
+                    "x-api-key": self.settings.ai_api_key or "",
+                    "anthropic-version": "2023-06-01",
+                }
+                payload = {
+                    "model": self.model,
+                    "system": system_prompt,
+                    "messages": [
+                        {"role": m["role"] if m["role"] in ("user", "assistant") else "user", "content": m["content"]}
+                        for m in messages
+                    ],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "stream": True,
+                }
+                with (
+                    httpx.Client(timeout=self.settings.ai_timeout_seconds) as client,
+                    client.stream("POST", f"{self.base_url}/v1/messages", headers=headers, json=payload) as res,
+                ):
+                    res.raise_for_status()
+                    for line in res.iter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        evt = json.loads(raw)
+                        if evt.get("type") == "content_block_delta":
+                            delta = str((evt.get("delta") or {}).get("text") or "")
+                            if delta:
+                                emitted += len(delta)
+                                yield delta
+            else:
+                headers = {"Content-Type": "application/json"}
+                if self.settings.ai_api_key:
+                    headers["Authorization"] = f"Bearer {self.settings.ai_api_key}"
+                payload = {
+                    "model": self.model,
+                    "messages": [{"role": "system", "content": system_prompt}, *messages],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "stream": True,
+                }
+                with (
+                    httpx.Client(timeout=self.settings.ai_timeout_seconds) as client,
+                    client.stream("POST", f"{self.base_url}/chat/completions", headers=headers, json=payload) as res,
+                ):
+                    res.raise_for_status()
+                    for line in res.iter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        evt = json.loads(raw)
+                        choice = (evt.get("choices") or [{}])[0]
+                        delta = str(((choice.get("delta") or {}).get("content")) or "")
+                        if delta:
+                            emitted += len(delta)
+                            yield delta
+        except Exception as exc:
+            status = "error"
+            logger.warning("AI streaming interrupted", extra={"extra_data": {"error": type(exc).__name__}})
+        finally:
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            self._record_usage(
+                user_id=user_id,
+                feature=feature,
+                model_name=self.model,
+                completion_tokens=max(0, emitted // 4),
+                latency_ms=latency_ms,
+                status=status if emitted > 0 else "error",
+            )
+
     def _call_openai_compat(
         self,
         *,
+        model_name: str,
         system_prompt: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
         json_mode: bool,
         temperature: float,
@@ -228,7 +349,7 @@ class AIProviderService:
             headers["Authorization"] = f"Bearer {self.settings.ai_api_key}"
 
         payload: dict[str, Any] = {
-            "model": self.model,
+            "model": model_name,
             "messages": [{"role": "system", "content": system_prompt}, *messages],
             "temperature": temperature,
             "max_tokens": max_tokens,
@@ -287,8 +408,9 @@ class AIProviderService:
     def _call_anthropic(
         self,
         *,
+        model_name: str,
         system_prompt: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int,
@@ -299,10 +421,13 @@ class AIProviderService:
             "anthropic-version": "2023-06-01",
         }
         payload: dict[str, Any] = {
-            "model": self.model,
+            "model": model_name,
             "system": system_prompt,
             "messages": [
-                {"role": m["role"] if m["role"] in ("user", "assistant") else "user", "content": m["content"]}
+                {
+                    "role": m["role"] if m["role"] in ("user", "assistant") else "user",
+                    "content": m["content"],
+                }
                 for m in messages
             ],
             "temperature": temperature,
