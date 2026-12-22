@@ -228,7 +228,7 @@ class AIAssistantService:
                         "id": str(g.id),
                         "title": g.title,
                         "status": g.status,
-                        "progress_pct": round((g.current_value / g.target_value) * 100, 1) if g.target_value > 0 else 0,
+                        "progress_pct": round((float(g.current_value) / float(g.target_value)) * 100, 1) if float(g.target_value) > 0 else 0.0,
                         "due_date": g.due_date.isoformat() if g.due_date else None,
                     }
                     for g in rows

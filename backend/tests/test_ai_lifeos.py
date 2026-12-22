@@ -428,3 +428,26 @@ def test_full_day_hourly_planner_from_history_and_morning_prompt(client: TestCli
     assert p_blocks[0]["start_time"].endswith("T08:00:00Z")
     assert p_blocks[-1]["end_time"].endswith("T23:00:00Z")
 
+
+def test_weekly_plan_and_briefing_with_goals_json_safe(client: TestClient) -> None:
+    register_user(client, email="weeklygoals@example.com")
+    csrf = get_csrf_headers(client)
+
+    g = client.post(
+        "/api/v1/goals",
+        json={"title": "Solve 150 DSA Problems", "target_value": 150, "current_value": 30},
+        headers=csrf,
+    )
+    assert g.status_code == 201
+
+    wp = client.post("/api/v1/ai/reviews/weekly", json={"mode": "plan"}, headers=csrf)
+    assert wp.status_code == 201
+    goals_payload = wp.json()["payload_json"]["goals"]
+    assert len(goals_payload) == 1
+    assert isinstance(goals_payload[0]["progress_pct"], (int, float))
+    assert goals_payload[0]["progress_pct"] == 20.0
+
+    br = client.get("/api/v1/ai/briefing/today")
+    assert br.status_code == 200
+    assert isinstance(br.json()["active_goals"][0]["progress_pct"], (int, float))
+

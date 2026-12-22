@@ -1161,7 +1161,7 @@ class AILifeOSService:
             "events_count": len(ctx["events"]),
             "habits_count": len(ctx["habits"]),
             "travels_count": len(ctx["travels"]),
-            "active_goals": [{"title": g.title, "progress_pct": round((g.current_value / g.target_value) * 100, 1) if g.target_value > 0 else 0} for g in ctx["goals"][:4]],
+            "active_goals": [{"title": g.title, "progress_pct": round((float(g.current_value) / float(g.target_value)) * 100, 1) if float(g.target_value) > 0 else 0.0} for g in ctx["goals"][:4]],
             "has_plan": plan is not None,
             "plan_status": plan.status if plan else None,
             "ai_mode": plan.generated_by if plan else ("hybrid_llm" if self.ai.is_configured else "deterministic"),
@@ -1489,7 +1489,7 @@ class AILifeOSService:
                     {
                         "id": str(g.id),
                         "title": g.title,
-                        "progress_pct": round((g.current_value / g.target_value) * 100, 1) if g.target_value > 0 else 0,
+                        "progress_pct": round((float(g.current_value) / float(g.target_value)) * 100, 1) if float(g.target_value) > 0 else 0.0,
                     }
                     for g in goals[:6]
                 ],
