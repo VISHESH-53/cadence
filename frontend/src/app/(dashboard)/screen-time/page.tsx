@@ -225,13 +225,16 @@ export default function ScreenTimePage() {
                     {data.total_seconds > 0 ? (
                       <Tooltip
                         formatter={(val) => fmtDuration(Number(val))}
+                        wrapperStyle={{ zIndex: 20 }}
                         contentStyle={{
                           background: "var(--surface)",
-                          border: "1px solid var(--border)",
+                          border: "1px solid var(--border-strong)",
                           borderRadius: "6px",
                           fontSize: "12px",
                           color: "var(--text)",
                         }}
+                        labelStyle={{ color: "var(--text)", fontWeight: 600 }}
+                        itemStyle={{ color: "var(--text)" }}
                       />
                     ) : null}
                   </PieChart>
@@ -304,13 +307,16 @@ export default function ScreenTimePage() {
                     <Tooltip
                       formatter={(val) => `${val} min`}
                       labelFormatter={(_label, payload) => payload?.[0]?.payload?.date || ""}
+                      wrapperStyle={{ zIndex: 20 }}
                       contentStyle={{
                         background: "var(--surface)",
-                        border: "1px solid var(--border)",
+                        border: "1px solid var(--border-strong)",
                         borderRadius: "6px",
                         fontSize: "12px",
                         color: "var(--text)",
                       }}
+                      labelStyle={{ color: "var(--text)", fontWeight: 600 }}
+                      itemStyle={{ color: "var(--text)" }}
                     />
                     <Bar
                       dataKey="total_minutes"
