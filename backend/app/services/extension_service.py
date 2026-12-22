@@ -32,6 +32,7 @@ from app.schemas.extension import (
     AutomationRuleResponse,
     AutomationRuleUpdateRequest,
     DomainBreakdownItem,
+    DomainCategoryUpdateRequest,
     ExtensionEventRequest,
     ExtensionHeartbeatRequest,
     ExtensionSyncResultResponse,
@@ -39,7 +40,9 @@ from app.schemas.extension import (
     ExtensionTokenCreatedResponse,
     ExtensionTokenResponse,
     ScreenTimeDailyPoint,
+    ScreenTimeDailyViewResponse,
     ScreenTimeSummaryResponse,
+    ScreenTimeWeekDayPoint,
 )
 from app.schemas.productivity import HabitLogRequest
 from app.schemas.tracker import ProgressCreateRequest
@@ -840,3 +843,117 @@ class ExtensionService:
             daily_series=daily_series,
             recent_events=self.list_events(user, limit=15),
         )
+
+    def get_daily_view(self, user: User, target_date: date | None = None) -> ScreenTimeDailyViewResponse:
+        tz_name = user.profile.timezone if user.profile else "UTC"
+        today = user_today(tz_name)
+        day = target_date or today
+        prev_day = day - timedelta(days=1)
+
+        strip_end = today if (today - timedelta(days=6)) <= day <= today else day
+        strip_start = strip_end - timedelta(days=6)
+        query_start = min(strip_start, prev_day)
+        query_end = max(strip_end, day)
+
+        rows = list(
+            self.db.execute(
+                select(ScreenTimeEntry).where(
+                    ScreenTimeEntry.user_id == user.id,
+                    ScreenTimeEntry.entry_date >= query_start,
+                    ScreenTimeEntry.entry_date <= query_end,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        day_rows = [r for r in rows if r.entry_date == day]
+        prev_total = sum(r.seconds_active for r in rows if r.entry_date == prev_day)
+
+        prod = sum(r.seconds_active for r in day_rows if r.category == "productive")
+        neut = sum(r.seconds_active for r in day_rows if r.category == "neutral")
+        dist = sum(r.seconds_active for r in day_rows if r.category == "distracting")
+        total = prod + neut + dist
+        focus_ratio = round((prod / total) * 100.0, 1) if total > 0 else 0.0
+
+        day_rows.sort(key=lambda r: r.seconds_active, reverse=True)
+        domains = [
+            DomainBreakdownItem(
+                domain=r.domain,
+                category=r.category,  # type: ignore[arg-type]
+                seconds_active=r.seconds_active,
+                minutes_active=round(r.seconds_active / 60.0, 1),
+                share_pct=round((r.seconds_active / total) * 100.0, 1) if total > 0 else 0.0,
+            )
+            for r in day_rows
+        ]
+
+        buckets: dict[date, dict[str, int]] = defaultdict(
+            lambda: {"productive": 0, "neutral": 0, "distracting": 0}
+        )
+        for r in rows:
+            if strip_start <= r.entry_date <= strip_end:
+                buckets[r.entry_date][r.category] += r.seconds_active
+
+        week_strip: list[ScreenTimeWeekDayPoint] = []
+        for offset in range(7):
+            d = strip_start + timedelta(days=offset)
+            b = buckets[d]
+            tot_d = b["productive"] + b["neutral"] + b["distracting"]
+            week_strip.append(
+                ScreenTimeWeekDayPoint(
+                    date=d,
+                    weekday_short=d.strftime("%a"),
+                    day_num=d.day,
+                    total_seconds=tot_d,
+                    total_minutes=round(tot_d / 60.0, 1),
+                    productive_minutes=round(b["productive"] / 60.0, 1),
+                    neutral_minutes=round(b["neutral"] / 60.0, 1),
+                    distracting_minutes=round(b["distracting"] / 60.0, 1),
+                )
+            )
+
+        events = list(
+            self.db.execute(
+                select(AutomationEvent)
+                .where(
+                    AutomationEvent.user_id == user.id,
+                    AutomationEvent.event_date == day,
+                )
+                .order_by(AutomationEvent.created_at.desc())
+                .limit(30)
+            )
+            .scalars()
+            .all()
+        )
+        return ScreenTimeDailyViewResponse(
+            date=day,
+            today=today,
+            total_seconds=total,
+            productive_seconds=prod,
+            neutral_seconds=neut,
+            distracting_seconds=dist,
+            focus_ratio_pct=focus_ratio,
+            prev_day_total_seconds=prev_total,
+            domains=domains,
+            week_strip=week_strip,
+            events=[_serialize_event(ev) for ev in events],
+        )
+
+    def update_domain_category(self, user: User, payload: DomainCategoryUpdateRequest) -> dict[str, Any]:
+        domain = normalize_domain(payload.domain)
+        if not domain:
+            raise BadRequestError("Invalid domain name.", code="invalid_domain")
+        rows = list(
+            self.db.execute(
+                select(ScreenTimeEntry).where(
+                    ScreenTimeEntry.user_id == user.id,
+                    ScreenTimeEntry.domain == domain,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for r in rows:
+            r.category = payload.category
+        self.db.commit()
+        return {"domain": domain, "category": payload.category, "updated_rows": len(rows)}

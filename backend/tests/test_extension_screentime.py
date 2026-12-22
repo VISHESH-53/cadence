@@ -133,6 +133,21 @@ def test_extension_screentime_leetcode_lecture_dedupe_undo_and_idor(client: Test
     assert summary["productive_seconds"] == 240
     assert summary["distracting_seconds"] == 180
 
+    # Daily Digital Wellbeing breakdown + category override
+    daily = client.get("/api/v1/extension/daily").json()
+    assert daily["total_seconds"] == 420
+    assert len(daily["week_strip"]) == 7
+    assert daily["domains"][0]["domain"] == "leetcode.com"
+    assert daily["domains"][0]["share_pct"] == 57.1
+    cat_upd = client.patch(
+        "/api/v1/extension/domains/category",
+        json={"domain": "youtube.com", "category": "productive"},
+        headers=csrf,
+    )
+    assert cat_upd.status_code == 200
+    assert cat_upd.json()["updated_rows"] == 1
+    assert client.get("/api/v1/extension/daily").json()["focus_ratio_pct"] == 100.0
+
     # Sync status works with Bearer token
     st = client.get("/api/v1/extension/sync/status", headers=auth_hdr)
     assert st.status_code == 200

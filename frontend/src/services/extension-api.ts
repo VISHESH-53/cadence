@@ -53,6 +53,32 @@ export interface DomainBreakdownItem {
   category: ScreenTimeCategory;
   seconds_active: number;
   minutes_active: number;
+  share_pct?: number;
+}
+
+export interface ScreenTimeWeekDayPoint {
+  date: string;
+  weekday_short: string;
+  day_num: number;
+  total_seconds: number;
+  total_minutes: number;
+  productive_minutes: number;
+  neutral_minutes: number;
+  distracting_minutes: number;
+}
+
+export interface ScreenTimeDailyView {
+  date: string;
+  today: string;
+  total_seconds: number;
+  productive_seconds: number;
+  neutral_seconds: number;
+  distracting_seconds: number;
+  focus_ratio_pct: number;
+  prev_day_total_seconds: number;
+  domains: DomainBreakdownItem[];
+  week_strip: ScreenTimeWeekDayPoint[];
+  events: AutomationEvent[];
 }
 
 export interface ScreenTimeDailyPoint {
@@ -105,4 +131,11 @@ export const extensionApi = {
     apiRequest<AutomationEvent>(`/extension/events/${id}/undo`, { method: "POST" }),
 
   summary: (days = 7) => apiRequest<ScreenTimeSummary>(`/extension/summary?days=${days}`),
+  daily: (date?: string) =>
+    apiRequest<ScreenTimeDailyView>(`/extension/daily${date ? `?date=${encodeURIComponent(date)}` : ""}`),
+  updateDomainCategory: (domain: string, category: ScreenTimeCategory) =>
+    apiRequest<{ domain: string; category: ScreenTimeCategory; updated_rows: number }>(
+      "/extension/domains/category",
+      { method: "PATCH", body: { domain, category } }
+    ),
 };

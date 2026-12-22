@@ -112,6 +112,37 @@ class DomainBreakdownItem(BaseModel):
     category: ScreenTimeCategory
     seconds_active: int
     minutes_active: float
+    share_pct: float = 0.0
+
+
+class ScreenTimeWeekDayPoint(BaseModel):
+    date: date
+    weekday_short: str
+    day_num: int
+    total_seconds: int
+    total_minutes: float
+    productive_minutes: float
+    neutral_minutes: float
+    distracting_minutes: float
+
+
+class ScreenTimeDailyViewResponse(BaseModel):
+    date: date
+    today: date
+    total_seconds: int
+    productive_seconds: int
+    neutral_seconds: int
+    distracting_seconds: int
+    focus_ratio_pct: float
+    prev_day_total_seconds: int
+    domains: list[DomainBreakdownItem]
+    week_strip: list[ScreenTimeWeekDayPoint]
+    events: list[AutomationEventResponse]
+
+
+class DomainCategoryUpdateRequest(BaseModel):
+    domain: str = Field(min_length=1, max_length=160)
+    category: ScreenTimeCategory
 
 
 class ScreenTimeDailyPoint(BaseModel):

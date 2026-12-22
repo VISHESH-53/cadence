@@ -17,6 +17,7 @@ import {
   LogOut,
   MailWarning,
   Menu,
+  Monitor,
   Moon,
   Plus,
   Repeat,
@@ -85,6 +86,7 @@ const NAV_GROUPS = [
   {
     label: "Insights",
     items: [
+      { href: "/screen-time", label: "Screen Time", icon: Monitor },
       { href: "/analytics", label: "Analytics", icon: BarChart3 },
       { href: "/activity", label: "Activity", icon: Activity },
       { href: "/notifications", label: "Notifications", icon: Bell },

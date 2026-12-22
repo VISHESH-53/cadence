@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, status
@@ -18,6 +19,7 @@ from app.schemas.extension import (
     AutomationRuleCreateRequest,
     AutomationRuleResponse,
     AutomationRuleUpdateRequest,
+    DomainCategoryUpdateRequest,
     ExtensionEventRequest,
     ExtensionHeartbeatRequest,
     ExtensionSyncResultResponse,
@@ -25,6 +27,7 @@ from app.schemas.extension import (
     ExtensionTokenCreatedResponse,
     ExtensionTokenCreateRequest,
     ExtensionTokenResponse,
+    ScreenTimeDailyViewResponse,
     ScreenTimeSummaryResponse,
 )
 from app.services.extension_service import ExtensionService
@@ -200,3 +203,21 @@ def get_screen_time_summary(
     db: Session = Depends(get_db),
 ):
     return ExtensionService(db).get_summary(user, days=days)
+
+
+@router.get("/daily", response_model=ScreenTimeDailyViewResponse)
+def get_screen_time_daily(
+    target_date: date | None = Query(default=None, alias="date"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return ExtensionService(db).get_daily_view(user, target_date=target_date)
+
+
+@router.patch("/domains/category", dependencies=[Depends(verify_csrf)])
+def update_screen_time_domain_category(
+    payload: DomainCategoryUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return ExtensionService(db).update_domain_category(user, payload)
